@@ -1032,7 +1032,7 @@ int cape_graph_scenario(const std::vector<std::string>& args) {
             for (size_t i = 5; i < spending_history.size(); ++i) {
                 if (spending_history[i-5] > spending_history[i]) {
                     float drop =  1.0f - spending_history[i] / spending_history[i - 5];
-                    worst_1y = std::max(worst_1y, drop * 100.0f);
+                    worst_5y = std::max(worst_5y, drop * 100.0f);
                 }
             }
 
