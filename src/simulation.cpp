@@ -956,7 +956,7 @@ swr::results swr_simulation(swr::scenario& scenario) {
 
     if (changed) {
         // It's possible that the change is invalid
-        if (scenario.end_year == scenario.start_year) {
+        if (scenario.end_year <= scenario.start_year) {
             res.message = "The period is invalid with this duration. Try to use a longer period (1871-2018 works well) or a shorter duration.";
             res.error   = true;
             return res;

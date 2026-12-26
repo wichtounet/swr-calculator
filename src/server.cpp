@@ -5,6 +5,9 @@
 //  http://opensource.org/licenses/MIT)
 //=======================================================================
 
+#include <algorithm>
+#include <array>
+#include <cstdlib>
 #include <format>
 #include <string>
 #include <iostream>
@@ -47,16 +50,109 @@ void install_signal_handler() {
     std::cout << "Installed the signal handler\n";
 }
 
+// The message must never contain user input since it is not escaped
+void set_error(httplib::Response& res, std::string_view message) {
+    res.set_content(std::format(R"({{"results": {{"message": "{}", "error": true}}}})", message), "text/json");
+}
+
 bool check_parameters(const httplib::Request& req, httplib::Response& res, const std::vector<const char*>& parameters) {
     using namespace std::string_literals;
     for (const auto& param : parameters) {
         if (!req.has_param(param)) {
-            res.set_content(R"({"results":{"message": "Missing parameter )"s + param + R"(","error": true,}})", "text/json");
+            set_error(res, "Missing parameter "s + param);
             return false;
         }
     }
 
     return true;
+}
+
+// Upper bound for all the parameters that are an amount of money
+constexpr double max_amount = 1e12;
+
+// Read numeric parameters and make sure that they are inside their expected range.
+// Only the first error is kept. The caller must check valid() before using the values.
+struct number_reader {
+    const httplib::Request& req;
+    std::string             error;
+
+    bool valid() const {
+        return error.empty();
+    }
+
+    // As before, an empty or missing parameter is considered to be zero
+    double number(const char* name, double min, double max) {
+        const double value = strtod(req.get_param_value(name).c_str(), nullptr);
+
+        // This is written so that NaN is rejected as well
+        if (!(value >= min && value <= max)) {
+            if (error.empty()) {
+                error = std::format("Invalid value for parameter {} (must be between {} and {})", name, min, max);
+            }
+
+            return min;
+        }
+
+        return value;
+    }
+
+    // The bounds must fit in an int
+    int integer(const char* name, int min, int max) {
+        return static_cast<int>(number(name, min, max));
+    }
+};
+
+// The names are used to build file paths, so only known names can be accepted from the outside
+
+bool valid_asset(std::string_view asset) {
+    static constexpr std::array<std::string_view, 12> assets{"us_stocks",
+                                                             "us_bonds",
+                                                             "ex_us_stocks",
+                                                             "commodities",
+                                                             "gold",
+                                                             "cash",
+                                                             "ch_stocks",
+                                                             "ch_bonds",
+                                                             "ch_houses",
+                                                             "ch_apartments",
+                                                             "ch_buildings",
+                                                             "legacy_ch_stocks"};
+
+    // The variants supported by load_values
+    static constexpr std::array<std::string_view, 8> suffixes{"_x2", "_l1p1", "_l1p2", "_l1p3", "_l1p4", "_l1p5", "_l2", "_l3"};
+
+    for (const auto& suffix : suffixes) {
+        if (asset.ends_with(suffix)) {
+            asset.remove_suffix(suffix.size());
+            break;
+        }
+    }
+
+    return std::ranges::contains(assets, asset);
+}
+
+bool valid_inflation(std::string_view inflation) {
+    return inflation == "us_inflation" || inflation == "ch_inflation" || inflation == "no_inflation";
+}
+
+// Parse the portfolio, returns an empty portfolio if it is invalid
+std::vector<swr::allocation> parse_valid_portfolio(const std::string& portfolio_str) {
+    // parse_portfolio expects each position to be asset:allocation;
+    for (size_t start = 0, end = 0; (end = portfolio_str.find(';', start)) != std::string::npos; start = end + 1) {
+        if (!std::string_view(portfolio_str).substr(start, end - start).contains(':')) {
+            return {};
+        }
+    }
+
+    auto portfolio = swr::parse_portfolio(portfolio_str, false);
+
+    for (const auto& position : portfolio) {
+        if (!valid_asset(position.asset) || !(position.allocation > 0.0f && position.allocation <= max_amount)) {
+            return {};
+        }
+    }
+
+    return portfolio;
 }
 
 void server_simple_api(const httplib::Request& req, httplib::Response& res) {
@@ -85,17 +181,24 @@ void server_simple_api(const httplib::Request& req, httplib::Response& res) {
         inflation = req.get_param_value("inflation2");
     }
 
+    if (!valid_inflation(inflation)) {
+        set_error(res, "Error: Invalid inflation");
+        return;
+    }
+
+    number_reader params{req, {}};
+
     // Parse the parameters
-    scenario.wr         = atof(req.get_param_value("wr").c_str());
-    scenario.years      = atoi(req.get_param_value("years").c_str());
-    scenario.start_year = atoi(req.get_param_value("start").c_str());
-    scenario.end_year   = atoi(req.get_param_value("end").c_str());
+    scenario.wr         = params.number("wr", 0, 100);
+    scenario.years      = params.integer("years", 1, 500);
+    scenario.start_year = params.integer("start", 0, 9999);
+    scenario.end_year   = params.integer("end", 0, 9999);
 
     // Parse the portfolio
     std::string portfolio_base;
     if (req.has_param("portfolio")) {
         portfolio_base     = req.get_param_value("portfolio");
-        scenario.portfolio = swr::parse_portfolio(portfolio_base, false);
+        scenario.portfolio = parse_valid_portfolio(portfolio_base);
     } else {
         portfolio_base     = std::format("us_stocks:{};us_bonds:{};commodities:{};ch_houses:{};ch_apartments:{};ch_buildings:{};gold:{};cash:{};ex_us_stocks:{};ch_stocks:{};ch_bonds:{};",
                                          req.get_param_value("p_us_stocks"),
@@ -109,7 +212,7 @@ void server_simple_api(const httplib::Request& req, httplib::Response& res) {
                                          req.get_param_value("p_ex_us_stocks"),
                                          req.get_param_value("p_ch_stocks"),
                                          req.get_param_value("p_ch_bonds"));
-        scenario.portfolio = swr::parse_portfolio(portfolio_base, false);
+        scenario.portfolio = parse_valid_portfolio(portfolio_base);
     }
 
     // Parse the optional parameters
@@ -130,25 +233,25 @@ void server_simple_api(const httplib::Request& req, httplib::Response& res) {
     }
 
     if (req.has_param("rebalance_threshold")) {
-        scenario.threshold = atof(req.get_param_value("rebalance_threshold").c_str()) / 100.0f;
+        scenario.threshold = params.number("rebalance_threshold", 0, 100) / 100.0f;
     } else {
         scenario.threshold = 0.01;
     }
 
     if (req.has_param("initial")) {
-        scenario.initial_value = atof(req.get_param_value("initial").c_str());
+        scenario.initial_value = params.number("initial", 1, max_amount);
     } else {
         scenario.initial_value = 1000.0f;
     }
 
     if (req.has_param("fees")) {
-        scenario.fees = atof(req.get_param_value("fees").c_str()) / 100.0f;
+        scenario.fees = params.number("fees", 0, 100) / 100.0f;
     } else {
         scenario.fees = 0.001; // 0.1% fees
     }
 
     if (req.has_param("final_threshold")) {
-        scenario.final_threshold = atof(req.get_param_value("final_threshold").c_str()) / 100.0f;
+        scenario.final_threshold = params.number("final_threshold", 0, 10000) / 100.0f;
     } else {
         scenario.final_threshold = 0.0f; // 0.1% fees
     }
@@ -166,31 +269,31 @@ void server_simple_api(const httplib::Request& req, httplib::Response& res) {
     }
 
     if (req.has_param("social_delay")) {
-        scenario.social_delay = atof(req.get_param_value("social_delay").c_str());
+        scenario.social_delay = params.number("social_delay", 0, 200);
     } else {
         scenario.social_delay = 0;
     }
 
     if (req.has_param("social_coverage")) {
-        scenario.social_coverage = atof(req.get_param_value("social_coverage").c_str()) / 100.0f;
+        scenario.social_coverage = params.number("social_coverage", 0, 100) / 100.0f;
     } else {
         scenario.social_coverage = 0;
     }
 
     if (req.has_param("social_amount")) {
-        scenario.social_amount = atof(req.get_param_value("social_amount").c_str());
+        scenario.social_amount = params.number("social_amount", 0, max_amount);
     } else {
         scenario.social_amount = 0;
     }
 
     if (req.has_param("withdraw_frequency")) {
-        scenario.withdraw_frequency = atoi(req.get_param_value("withdraw_frequency").c_str());
+        scenario.withdraw_frequency = params.integer("withdraw_frequency", 1, 1200);
     } else {
         scenario.withdraw_frequency = 12;
     }
 
     if (req.has_param("withdraw_minimum")) {
-        scenario.minimum = atof(req.get_param_value("withdraw_minimum").c_str()) / 100.0f;
+        scenario.minimum = params.number("withdraw_minimum", 0, 100) / 100.0f;
     } else {
         scenario.minimum = 0.03;
     }
@@ -213,7 +316,7 @@ void server_simple_api(const httplib::Request& req, httplib::Response& res) {
     }
 
     if (req.has_param("initial_cash")) {
-        scenario.initial_cash = atof(req.get_param_value("initial_cash").c_str());
+        scenario.initial_cash = params.number("initial_cash", 0, max_amount);
     } else {
         scenario.initial_cash = 0.0f;
     }
@@ -231,19 +334,19 @@ void server_simple_api(const httplib::Request& req, httplib::Response& res) {
     }
 
     if (req.has_param("gp_pass")) {
-        scenario.gp_pass = atof(req.get_param_value("gp_pass").c_str());
+        scenario.gp_pass = params.number("gp_pass", -100, 100);
     } else {
         scenario.gp_pass = 0.0f;
     }
 
     if (req.has_param("gp_goal")) {
-        scenario.gp_goal = atof(req.get_param_value("gp_goal").c_str());
+        scenario.gp_goal = params.number("gp_goal", 0, 100);
     } else {
         scenario.gp_goal = 0.0f;
     }
 
     if (req.has_param("extra_income_amount")) {
-        scenario.extra_income_amount = atof(req.get_param_value("extra_income_amount").c_str());
+        scenario.extra_income_amount = params.number("extra_income_amount", -max_amount, max_amount);
         scenario.extra_income        = scenario.extra_income_amount > 0.0f;
     } else {
         scenario.extra_income = false;
@@ -270,17 +373,29 @@ void server_simple_api(const httplib::Request& req, httplib::Response& res) {
         scenario.simulation = swr::Simulation::BACKTESTING;
     }
 
+    if (!params.valid()) {
+        set_error(res, params.error);
+        return;
+    }
+
+    if (scenario.portfolio.empty()) {
+        set_error(res, "Error: Invalid portfolio");
+        return;
+    }
+
     std::cout << "DEBUG: Request " << scenario << "\n";
 
     swr::normalize_portfolio(scenario.portfolio);
 
-    scenario.values         = swr::load_values(scenario.portfolio);
-    scenario.inflation_data = swr::load_inflation(scenario.values, inflation);
+    scenario.values = swr::load_values(scenario.portfolio);
 
     if (scenario.values.empty()) {
         res.set_content(R"({"results": {"message":"Error: Invalid portfolio", "error": true}})", "text/json");
         return;
     }
+
+    // This needs valid values
+    scenario.inflation_data = swr::load_inflation(scenario.values, inflation);
 
     if (scenario.inflation_data.empty()) {
         res.set_content(R"({"results": {"message":"Error: Invalid inflation", "error": true}})", "text/json");
@@ -348,12 +463,19 @@ void server_retirement_api(const httplib::Request& req, httplib::Response& res) 
     // Don't run for too long
     scenario.timeout_msecs = 200;
 
+    number_reader params{req, {}};
+
     // Parse the parameters
-    scenario.wr          = atof(req.get_param_value("wr").c_str());
-    const float sr       = atof(req.get_param_value("sr").c_str());
-    const float income   = atoi(req.get_param_value("income").c_str());
-    const float expenses = atoi(req.get_param_value("expenses").c_str());
-    float       nw       = atoi(req.get_param_value("nw").c_str());
+    scenario.wr          = params.number("wr", 0.01, 100);
+    const float sr       = params.number("sr", -100, 100);
+    const float income   = params.number("income", 0, max_amount);
+    const float expenses = params.number("expenses", 0, max_amount);
+    float       nw       = params.number("nw", -max_amount, max_amount);
+
+    if (!params.valid()) {
+        set_error(res, params.error);
+        return;
+    }
 
     // Parse the optional parameters
 
@@ -565,7 +687,7 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
     }
 
     if (req.get_param_value("situation") != "single" && req.get_param_value("situation") != "couple") {
-        res.set_content(R"({"results":{"message": "There is something wrong with the situation parameter","error": true,}})", "text/json");
+        set_error(res, "There is something wrong with the situation parameter");
         return;
     }
 
@@ -582,38 +704,46 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
     bool        error = false;
     std::string message;
 
+    number_reader params{req, {}};
+
     // Parse the global parameters
-    const float    wr                 = atof(req.get_param_value("wr").c_str());
-    const unsigned life_expectancy    = atoi(req.get_param_value("life_expectancy").c_str());
-    const float    sr                 = atof(req.get_param_value("sr").c_str());
-    const float    expenses           = atof(req.get_param_value("expenses").c_str());
-    const float    fi_net_worth       = atof(req.get_param_value("nw").c_str());
+    const float    wr                 = params.number("wr", 0.01, 100);
+    const unsigned life_expectancy    = params.integer("life_expectancy", 1, 150);
+    const float    sr                 = params.number("sr", -100, 100);
+    const float    expenses           = params.number("expenses", 0, max_amount);
+    const float    fi_net_worth       = params.number("nw", -max_amount, max_amount);
     const auto     portfolio_str      = req.get_param_value("portfolio");
-    const auto     portfolio          = swr::parse_portfolio(portfolio_str, false);
-    const float    returns_percentile = atof(req.get_param_value("returns").c_str());
-    const unsigned social_age         = atoi(req.get_param_value("social_age").c_str());
-    const float    extra_amount       = atof(req.get_param_value("extra_amount").c_str());
+    const auto     portfolio          = parse_valid_portfolio(portfolio_str);
+    const float    returns_percentile = params.number("returns", 0, 100);
+    const unsigned social_age         = params.integer("social_age", 0, 150);
+    const float    extra_amount       = params.number("extra_amount", -max_amount, max_amount);
 
     // Parse the parameters per person
-    float          income_1      = atof(req.get_param_value("income_1").c_str());
-    float          income_2      = atof(req.get_param_value("income_2").c_str());
-    const unsigned birth_year_1  = atoi(req.get_param_value("birth_year_1").c_str());
-    const unsigned birth_year_2  = atoi(req.get_param_value("birth_year_2").c_str());
-    const float    income_1_rate = atof(req.get_param_value("income_1_rate").c_str());
-    const float    income_2_rate = atof(req.get_param_value("income_2_rate").c_str());
+    float          income_1      = params.number("income_1", 0, max_amount);
+    float          income_2      = params.number("income_2", 0, max_amount);
+    const unsigned birth_year_1  = params.integer("birth_year_1", 0, 9999);
+    const unsigned birth_year_2  = params.integer("birth_year_2", 0, 9999);
+    const float    income_1_rate = params.number("income_1_rate", -100, 100);
+    const float    income_2_rate = params.number("income_2_rate", -100, 100);
 
-    const float social_amount_1 = atof(req.get_param_value("social_amount_1").c_str());
-    float       social_amount_2 = atof(req.get_param_value("social_amount_2").c_str());
+    const float social_amount_1 = params.number("social_amount_1", -max_amount, max_amount);
+    float       social_amount_2 = params.number("social_amount_2", -max_amount, max_amount);
+
+    // The following computations need valid ages
+    if (!params.valid()) {
+        set_error(res, params.error);
+        return;
+    }
 
     const std::string situation = req.get_param_value("situation");
 
     if (birth_year_1 >= start_year) {
-        res.set_content("{\"results\":{\"message\": \"There is something wrong with a birth year (too low)\",\"error\": true,}}", "text/json");
+        set_error(res, "There is something wrong with a birth year (too low)");
         return;
     }
 
     if (situation == "couple" && birth_year_2 >= start_year) {
-        res.set_content("{\"results\":{\"message\": \"There is something wrong with a birth year (too low)\",\"error\": true,}}", "text/json");
+        set_error(res, "There is something wrong with a birth year (too low)");
         return;
     }
 
@@ -627,35 +757,51 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
     const unsigned social_year_2 = social_age > age_2 ? start_year + (social_age - age_2) : start_year;
 
     if (age_1 >= life_expectancy) {
-        res.set_content("{\"results\":{\"message\": \"There is something wrong with a birth year (age too high)\",\"error\": true,}}", "text/json");
+        set_error(res, "There is something wrong with a birth year (age too high)");
         return;
     }
 
     if (situation == "couple" && age_2 >= life_expectancy) {
-        res.set_content("{\"results\":{\"message\": \"There is something wrong with a birth year (age too high)\",\"error\": true,}}", "text/json");
+        set_error(res, "There is something wrong with a birth year (age too high)");
         return;
     }
 
-    float          second_pillar_1_amount = atof(req.get_param_value("second_pillar_1_amount").c_str());
-    const unsigned second_pillar_1_age    = atoi(req.get_param_value("second_pillar_1_age").c_str());
-    const float    second_pillar_1_rate   = atof(req.get_param_value("second_pillar_1_rate").c_str());
+    float          second_pillar_1_amount = params.number("second_pillar_1_amount", 0, max_amount);
+    const unsigned second_pillar_1_age    = params.integer("second_pillar_1_age", 0, 150);
+    const float    second_pillar_1_rate   = params.number("second_pillar_1_rate", -100, 100);
     const unsigned second_pillar_1_year   = second_pillar_1_age > age_1 ? start_year + (second_pillar_1_age - age_1) : start_year;
 
-    float          second_pillar_2_amount = atof(req.get_param_value("second_pillar_2_amount").c_str());
-    const unsigned second_pillar_2_age    = atoi(req.get_param_value("second_pillar_2_age").c_str());
-    const float    second_pillar_2_rate   = atof(req.get_param_value("second_pillar_2_rate").c_str());
+    float          second_pillar_2_amount = params.number("second_pillar_2_amount", 0, max_amount);
+    const unsigned second_pillar_2_age    = params.integer("second_pillar_2_age", 0, 150);
+    const float    second_pillar_2_rate   = params.number("second_pillar_2_rate", -100, 100);
     const unsigned second_pillar_2_year   = second_pillar_2_age > age_2 ? start_year + (second_pillar_2_age - age_2) : start_year;
 
-    float          third_pillar_1_1_amount = atof(req.get_param_value("third_pillar_1_1_amount").c_str());
-    const unsigned third_pillar_1_1_age    = atoi(req.get_param_value("third_pillar_1_1_age").c_str());
+    float          third_pillar_1_1_amount = params.number("third_pillar_1_1_amount", 0, max_amount);
+    const unsigned third_pillar_1_1_age    = params.integer("third_pillar_1_1_age", 0, 150);
     const unsigned third_pillar_1_1_year   = third_pillar_1_1_age > age_1 ? start_year + (third_pillar_1_1_age - age_1) : start_year;
 
-    float          third_pillar_2_1_amount = atof(req.get_param_value("third_pillar_2_1_amount").c_str());
-    const unsigned third_pillar_2_1_age    = atoi(req.get_param_value("third_pillar_2_1_age").c_str());
+    float          third_pillar_2_1_amount = params.number("third_pillar_2_1_amount", 0, max_amount);
+    const unsigned third_pillar_2_1_age    = params.integer("third_pillar_2_1_age", 0, 150);
     const unsigned third_pillar_2_1_year   = third_pillar_2_1_age > age_2 ? start_year + (third_pillar_2_1_age - age_2) : start_year;
 
+    if (!params.valid()) {
+        set_error(res, params.error);
+        return;
+    }
+
+    if (portfolio.empty()) {
+        set_error(res, "Error: Invalid portfolio");
+        return;
+    }
+
     // Compute yearly and monthly returns based on CAGR returns
-    auto        cagr_returns        = swr::to_cagr_returns(portfolio, 20);
+    auto cagr_returns = swr::to_cagr_returns(portfolio, 20);
+
+    if (cagr_returns.empty()) {
+        set_error(res, "Error: Not enough historical data for this portfolio");
+        return;
+    }
+
     const float factor              = 75.0f;
     const float returns             = factor * swr::percentile(cagr_returns, returns_percentile);
     const float monthly_returns     = std::powf(1.0f + returns / 100.0f, 1.0f / 12.0f) - 1.0f; // Geometric computation of the monthly returns
