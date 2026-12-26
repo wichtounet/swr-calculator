@@ -11,6 +11,7 @@
 #include <chrono>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numeric>
 
 #include "data.hpp"
@@ -78,8 +79,8 @@ bool swr::prepare_exchange_rates(swr::scenario& scenario, const std::string& cur
 }
 
 float swr::percentile(const std::vector<float>& v, size_t p) {
-    auto point = v.size() * (p / 100.0f);
-    return v[point];
+    const size_t point = v.size() * (p / 100.0f);
+    return v[std::min(point, v.size() - 1)]; // p100 is the last element
 }
 
 std::vector<float> swr::to_yearly_returns(const swr::data_vector& v) {
@@ -121,7 +122,30 @@ std::vector<float> swr::to_cagr_returns(const std::vector<swr::allocation>& port
 
     auto values = swr::load_values(portfolio);
 
-    const size_t M = values[0].size(); // Number of months
+    if (values.empty()) {
+        return {};
+    }
+
+    // The assets do not all cover the same period, so we must only use the common one
+
+    size_t start_year = 0;
+    for (const auto& v : values) {
+        start_year = std::max(start_year, v.front().year);
+    }
+
+    std::vector<size_t> offsets(N);
+    size_t              M = std::numeric_limits<size_t>::max(); // Number of months
+
+    for (size_t i = 0; i < N; ++i) {
+        // The data is normalized to start in January
+        offsets[i] = (start_year - values[i].front().year) * 12;
+
+        if (offsets[i] >= values[i].size()) {
+            return {};
+        }
+
+        M = std::min(M, values[i].size() - offsets[i]);
+    }
 
     std::vector<float> current_values(N);
 
@@ -133,7 +157,7 @@ std::vector<float> swr::to_cagr_returns(const std::vector<swr::allocation>& port
 
     for (size_t m = 0; m < M; ++m) {
         for (size_t i = 0; i < N; ++i) {
-            current_values[i] *= values[i][m].value;
+            current_values[i] *= values[i][offsets[i] + m].value;
         }
 
         acc_values[m] = std::accumulate(current_values.begin(), current_values.end(), 0.0f);
