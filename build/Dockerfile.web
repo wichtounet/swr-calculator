@@ -1,4 +1,20 @@
-FROM wichtounet/cpp:alpine-latest
+FROM wichtounet/cpp:alpine-latest AS builder
+
+# The image does not run on the machine that builds it, so do not use native
+ARG MARCH=x86-64-v3
+
+WORKDIR /src
+
+COPY . .
+
+RUN make -j"$(nproc)" release_debug MARCH="$MARCH"
+
+# Must not be older than the Alpine version of the builder
+FROM alpine:3.23
+
+LABEL org.opencontainers.image.source=https://github.com/wichtounet/swr-calculator
+
+RUN apk add --no-cache libstdc++
 
 EXPOSE 80
 
@@ -6,5 +22,5 @@ WORKDIR /bin/
 
 CMD ["/bin/swr_calculator", "server", "0.0.0.0", "80"]
 
-ADD stock-data /bin/stock-data
-ADD release_debug/gcc-15/bin/swr_calculator /bin/swr_calculator
+COPY stock-data /bin/stock-data
+COPY --from=builder /src/release_debug/gcc-15/bin/swr_calculator /bin/swr_calculator
