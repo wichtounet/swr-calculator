@@ -10,6 +10,11 @@ $(eval $(call use_cpp26))
 
 CXX_FLAGS += -pthread -isystem cpp-httplib
 
+# Override the default -march=native, for binaries that run on another machine
+ifneq (,$(MARCH))
+CXX_FLAGS += -march=$(MARCH)
+endif
+
 $(eval $(call auto_folder_compile,src))
 $(eval $(call auto_add_executable,swr_calculator))
 

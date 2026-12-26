@@ -5,6 +5,13 @@ on:
     branches: [ "master" ]
   pull_request:
     branches: [ "master" ]
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Version part to increment"
+        type: choice
+        options: [minor, major, patch]
+        default: minor
 
 jobs:
   build:
@@ -24,3 +31,77 @@ jobs:
 
     - name: Build binaries
       run: make -j5 release_debug compiler=${{ matrix.compiler }}
+
+  image:
+    name: Docker image and release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    # Never compute two versions at the same time
+    concurrency:
+      group: image-${{ github.ref }}
+    env:
+      IMAGE: ghcr.io/wichtounet/swr
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        submodules: recursive
+
+    - name: Build image
+      run: docker build -f build/Dockerfile.web -t swr:web .
+
+    - name: Test image
+      run: ./build/test_web_image.sh swr:web
+
+    # Everything below only runs on master, not on pull requests
+
+    - name: Compute version
+      id: version
+      if: github.ref == 'refs/heads/master'
+      env:
+        BUMP: ${{ inputs.bump || 'patch' }}
+      run: |
+        tags=$(git ls-remote --tags --refs origin | sed 's@refs/tags/@@' | grep -E '\sv[0-9]+\.[0-9]+\.[0-9]+$' || true)
+        current=$(echo "$tags" | awk -v sha="$GITHUB_SHA" '$1 == sha { print $2 }' | sort -V | tail -n1)
+        latest=$(echo "$tags" | awk '{ print $2 }' | sort -V | tail -n1)
+
+        if [ "$GITHUB_EVENT_NAME" = push ] && [ -n "$current" ]; then
+          # Re-run of a commit that is already released
+          version=${current#v}
+        elif [ -z "$latest" ]; then
+          version=1.0.0
+        else
+          IFS=. read -r major minor patch <<< "${latest#v}"
+          case "$BUMP" in
+            major) version=$((major + 1)).0.0 ;;
+            minor) version=$major.$((minor + 1)).0 ;;
+            patch) version=$major.$minor.$((patch + 1)) ;;
+          esac
+        fi
+
+        echo "Version: $version"
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+
+    - name: Push image
+      if: github.ref == 'refs/heads/master'
+      env:
+        VERSION: ${{ steps.version.outputs.version }}
+      run: |
+        echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        for tag in "$VERSION" web; do
+          docker tag swr:web "$IMAGE:$tag"
+          docker push "$IMAGE:$tag"
+        done
+
+    - name: Create tag and release
+      if: github.ref == 'refs/heads/master'
+      env:
+        VERSION: ${{ steps.version.outputs.version }}
+      run: |
+        gh release view "v$VERSION" > /dev/null 2>&1 ||
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" --generate-notes
