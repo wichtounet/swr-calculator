@@ -1005,7 +1005,7 @@ int cape_graph_scenario(const std::vector<std::string>& args) {
         std::ranges::sort(values);
 
         average_data[name] = 100.0f * std::ranges::fold_left(values, 0.0f, std::plus<float>()) / values.size();
-        median_data[name] = 100.0f * values[(values.size() / 2) + 1];
+        median_data[name] = 100.0f * values[values.size() / 2];
     };
 
     auto tv = [&](const std::string & name, const swr::results & results) {

@@ -1196,7 +1196,7 @@ swr::results swr::simulation(scenario& scenario) {
 void swr::results::compute_terminal_values(std::vector<float> terminal_values) {
     std::ranges::sort(terminal_values);
 
-    tv_median  = terminal_values[(terminal_values.size() / 2) + 1];
+    tv_median  = terminal_values[terminal_values.size() / 2];
     tv_minimum = terminal_values.front();
     tv_maximum = terminal_values.back();
     tv_average = std::accumulate(terminal_values.begin(), terminal_values.end(), 0.0f) / terminal_values.size();
@@ -1237,7 +1237,7 @@ void swr::results::compute_spending(std::vector<std::vector<float>>& yearly_spen
 
     std::ranges::sort(spending);
 
-    spending_median  = spending[(spending.size() / 2) + 1] / years;
+    spending_median  = spending[spending.size() / 2] / years;
     spending_minimum = spending.front() / years;
     spending_maximum = spending.back() / years;
     spending_average = (std::accumulate(spending.begin(), spending.end(), 0.0f) / spending.size()) / years;
