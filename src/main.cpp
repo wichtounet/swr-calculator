@@ -212,7 +212,7 @@ int fixed_scenario(const std::vector<std::string>& args, swr::Simulation method)
 
     auto printer = [&scenario](const std::string& message, const auto& results) {
         std::cout << "     Success Rate (" << message << "): (" << results.successes << "/" << (results.failures + results.successes) << ") "
-                  << results.success_rate << " [" << results.tv_average << ":" << results.tv_median << ":" << results.tv_minimum << ":" << results.tv_maximum
+                  << results.success_rate << " [" << results.tv.average << ":" << results.tv.median << ":" << results.tv.worst << ":" << results.tv.best
                   << "]\n";
 
         if (results.failures) {
@@ -1009,10 +1009,10 @@ int cape_graph_scenario(const std::vector<std::string>& args) {
     };
 
     auto tv = [&](const std::string & name, const swr::results & results) {
-        min_tv_data[name] = results.tv_minimum;
-        median_tv_data[name] = results.tv_median;
-        avg_tv_data[name] = results.tv_average;
-        max_tv_data[name] = results.tv_maximum;
+        min_tv_data[name] = results.tv.worst;
+        median_tv_data[name] = results.tv.median;
+        avg_tv_data[name] = results.tv.average;
+        max_tv_data[name] = results.tv.best;
     };
     
     auto drops = [&](const std::string & name, const swr::results & results) {
@@ -2155,10 +2155,10 @@ int die_with_zero_scenario(const std::vector<std::string>& args) {
                             avg_spending[wr] = res.spending_average;
                             med_spending[wr] = res.spending_median;
 
-                            max_tv[wr] = res.tv_maximum;
-                            min_tv[wr] = res.tv_minimum;
-                            avg_tv[wr] = res.tv_average;
-                            med_tv[wr] = res.tv_median;
+                            max_tv[wr] = res.tv.best;
+                            min_tv[wr] = res.tv.worst;
+                            avg_tv[wr] = res.tv.average;
+                            med_tv[wr] = res.tv.median;
                         }
                     },
                     wr);
