@@ -272,14 +272,15 @@ bool withdraw(const swr::scenario& scenario, swr::context& context, std::array<f
 
             withdrawal_amount = adjusted / (12.0f / periods);
         } else if (scenario.wmethod == swr::WithdrawalMethod::VPW) {
-            const auto year = context.months / 12;
+            const auto year = (context.months - 1) / 12; // The months start at 1
             const auto n    = scenario.years - year;
 
             float base_withdrawal = total_value;
             if (n > 1) {
                 const float r = 0.05;
 
-                const float factor = (1.0f - std::powf(1.0f + r, -n)) / (r / (1.0f + r));
+                // The payment of an annuity over n years, paid at the start of each year
+                const float factor = (r / (1.0f + r)) / (1.0f - std::powf(1.0f + r, -static_cast<float>(n)));
                 base_withdrawal    = total_value * factor;
             }
 
