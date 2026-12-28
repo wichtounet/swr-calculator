@@ -502,12 +502,13 @@ void swr_simulation_period(swr::results&              res,
             // Simulate TER
             step([&]() { return pay_fees(scenario, context, current_values); });
 
-            // Adjust the withdrawals for inflation
+            // Adjust everything for inflation
             context.withdrawal *= inflation->value;
             context.dwz_ceiling *= inflation->value;
             context.dwz_floor *= inflation->value;
             context.minimum *= inflation->value;
             context.target_value_ *= inflation->value;
+            context.price_index *= inflation->value;
             ++inflation;
 
             if (scenario.wmethod == swr::WithdrawalMethod::CAPE) {

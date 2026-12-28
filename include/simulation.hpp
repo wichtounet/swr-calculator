@@ -70,6 +70,8 @@ struct context {
     bool  flexible  = false; // true if we had to reduce spending in this simulation
     float hist_high = 0.0f;
 
+    float price_index = 1.0f;
+
     bool end() const {
         return months == total_months;
     }
