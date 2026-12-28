@@ -414,6 +414,8 @@ void server_simple_api(const httplib::Request& req, httplib::Response& res) {
 
     std::stringstream ss;
 
+    ss << std::fixed << std::setprecision(2);
+
     ss << "{ \"results\": {\n";
     ss << "  \"successes\": " << results.successes << ",\n";
     ss << "  \"failures\": " << results.failures << ",\n";
@@ -606,6 +608,8 @@ void server_retirement_api(const httplib::Request& req, httplib::Response& res) 
     }
 
     std::stringstream ss;
+
+    ss << std::fixed << std::setprecision(2);
 
     ss << "{ \"results\": {\n"
        << R"(  "message": ")" << message << "\",\n"
@@ -1040,6 +1044,8 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
     }
 
     std::stringstream ss;
+
+    ss << std::fixed << std::setprecision(2);
 
     ss << "{ \"results\": {\n"
        << R"(  "message": ")" << message << "\",\n"
