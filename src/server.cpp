@@ -215,6 +215,11 @@ void server_simple_api(const httplib::Request& req, httplib::Response& res) {
         scenario.portfolio = parse_valid_portfolio(portfolio_base);
     }
 
+    if (swr::total_allocation(scenario.portfolio) != 100.0f) {
+        set_error(res, "Error: Invalid portfolio (must sum to 100%)");
+        return;
+    }
+
     // Parse the optional parameters
 
     scenario.rebalance = swr::Rebalancing::NONE;
