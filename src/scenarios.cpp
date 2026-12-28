@@ -177,8 +177,8 @@ void swr::multiple_wr(const swr::scenario& scenario) {
 
         std::cout << wr << "% Success Rate (Yearly): (" << yearly_results.successes << "/" << (yearly_results.failures + yearly_results.successes) << ") "
                   << yearly_results.success_rate << "%"
-                  << " [" << yearly_results.tv_average << ":" << yearly_results.tv_median << ":" << yearly_results.tv_minimum << ":"
-                  << yearly_results.tv_maximum << "]\n";
+                  << " [" << yearly_results.tv.average << ":" << yearly_results.tv.median << ":" << yearly_results.tv.worst << ":"
+                  << yearly_results.tv.best << "]\n";
 
         if (yearly_results.error) {
             std::cout << "Error in simulation: " << yearly_results.message << "\n";
@@ -187,8 +187,8 @@ void swr::multiple_wr(const swr::scenario& scenario) {
 
         std::cout << wr << "% Success Rate (Monthly): (" << monthly_results.successes << "/" << (monthly_results.failures + monthly_results.successes) << ") "
                   << monthly_results.success_rate << "%"
-                  << " [" << monthly_results.tv_average << ":" << monthly_results.tv_median << ":" << monthly_results.tv_minimum << ":"
-                  << monthly_results.tv_maximum << "]\n";
+                  << " [" << monthly_results.tv.average << ":" << monthly_results.tv.median << ":" << monthly_results.tv.worst << ":"
+                  << monthly_results.tv.best << "]\n";
 
         if (monthly_results.error) {
             std::cout << "Error in simulation: " << monthly_results.message << "\n";
@@ -333,7 +333,7 @@ void swr::multiple_wr_errors_graph(swr::Graph&                          graph,
         size_t errors = 0;
 
         for (size_t i = 0; i < results.flexible.size(); ++i) {
-            if (results.flexible[i] == 1.0f && base_result.terminal_values[i] > 0.0f) {
+            if (results.flexible[i] == 1.0f && base_result.tv.values[i] > 0.0f) {
                 ++errors;
             }
         }
@@ -389,9 +389,9 @@ void swr::multiple_wr_tv_graph(swr::Graph& graph, swr::scenario scenario, float 
 
         auto results = swr::simulation(scenario);
 
-        max_tv[wr] = results.tv_maximum;
-        avg_tv[wr] = results.tv_average;
-        med_tv[wr] = results.tv_median;
+        max_tv[wr] = results.tv.best;
+        avg_tv[wr] = results.tv.average;
+        med_tv[wr] = results.tv.median;
     }
 
     graph.add_legend("MAX");
@@ -408,7 +408,7 @@ void swr::multiple_wr_avg_tv_graph(swr::Graph& graph, std::string_view title, co
     std::map<float, swr::results> all_results;
     multiple_wr_graph(graph, title, true, scenario, start_wr, end_wr, add_wr, [&all_results](const auto& results, float wr) {
         all_results[wr] = results;
-        return results.tv_average;
+        return results.tv.average;
     });
 }
 
@@ -416,7 +416,7 @@ void swr::multiple_wr_max_tv_graph(swr::Graph& graph, std::string_view title, co
     std::map<float, swr::results> all_results;
     multiple_wr_graph(graph, title, true, scenario, start_wr, end_wr, add_wr, [&all_results](const auto& results, float wr) {
         all_results[wr] = results;
-        return results.tv_maximum;
+        return results.tv.best;
     });
 }
 
@@ -429,10 +429,10 @@ void swr::multiple_wr_tv_sheets(swr::scenario scenario, float start_wr, float en
     for (float wr = start_wr; wr < end_wr + add_wr / 2.0f; wr += add_wr) {
         scenario.wr          = wr;
         auto monthly_results = swr::simulation(scenario);
-        min_tv.push_back(monthly_results.tv_minimum);
-        max_tv.push_back(monthly_results.tv_maximum);
-        avg_tv.push_back(monthly_results.tv_average);
-        med_tv.push_back(monthly_results.tv_median);
+        min_tv.push_back(monthly_results.tv.worst);
+        max_tv.push_back(monthly_results.tv.best);
+        avg_tv.push_back(monthly_results.tv.average);
+        med_tv.push_back(monthly_results.tv.median);
     }
 
     csv_print("MIN", min_tv);

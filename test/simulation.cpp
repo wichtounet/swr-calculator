@@ -76,8 +76,8 @@ doctest::Approx approx(double value) {
 float first_terminal_value(swr::scenario scenario) {
     const auto res = swr::simulation(scenario);
     REQUIRE_MESSAGE(!res.error, res.message);
-    REQUIRE_FALSE(res.terminal_values.empty());
-    return res.terminal_values[0];
+    REQUIRE_FALSE(res.tv.values.empty());
+    return res.tv.values[0];
 }
 
 std::string error_message(swr::scenario scenario) {
@@ -130,12 +130,12 @@ TEST_CASE("simulation/withdrawals") {
     CHECK(res.successes == 16 * 12);
     CHECK(res.failures == 0);
     CHECK(res.success_rate == 100.0f);
-    CHECK(res.terminal_values.size() == 16 * 12);
+    CHECK(res.tv.values.size() == 16 * 12);
 
-    CHECK(res.tv_minimum == approx(800));
-    CHECK(res.tv_median == approx(800));
-    CHECK(res.tv_maximum == approx(800));
-    CHECK(res.tv_average == approx(800));
+    CHECK(res.tv.worst == approx(800));
+    CHECK(res.tv.median == approx(800));
+    CHECK(res.tv.best == approx(800));
+    CHECK(res.tv.average == approx(800));
     CHECK(res.spending_average == approx(40));
     CHECK(res.withdrawn_per_year == approx(40));
 }
@@ -154,7 +154,7 @@ TEST_CASE("simulation/failure") {
     CHECK(res.worst_duration == 45);
     CHECK(res.worst_starting_year == first_year);
     CHECK(res.worst_starting_month == 1);
-    CHECK(res.tv_maximum == 0.0f);
+    CHECK(res.tv.best == 0.0f);
 }
 
 TEST_CASE("simulation/partial_success") {
@@ -367,7 +367,7 @@ TEST_CASE("simulation/vpw") {
         value = remaining;
     }
 
-    CHECK(res.terminal_values[0] == approx(value));
+    CHECK(res.tv.values[0] == approx(value));
 }
 
 TEST_CASE("simulation/vpw/bounds") {
@@ -527,8 +527,8 @@ TEST_CASE("simulation/random/constant") {
 
     REQUIRE_FALSE(res.error);
     CHECK(res.successes == 50);
-    CHECK(res.tv_minimum == approx(expected));
-    CHECK(res.tv_maximum == approx(expected));
+    CHECK(res.tv.worst == approx(expected));
+    CHECK(res.tv.best == approx(expected));
 }
 
 TEST_CASE("simulation/monte_carlo/exchange_rates") {
@@ -549,7 +549,7 @@ TEST_CASE("simulation/monte_carlo/exchange_rates") {
 
     // The volatility must come from the exchange rate and not from the asset (this would be almost 0). And both assets must
     // share the same exchange rate, otherwise the volatility would be about 30% lower. The standard error is 0.7%.
-    CHECK(stddev_log(res.terminal_values) == doctest::Approx(0.02 * std::sqrt(60)).epsilon(0.06).scale(0.0));
+    CHECK(stddev_log(res.tv.values) == doctest::Approx(0.02 * std::sqrt(60)).epsilon(0.06).scale(0.0));
 }
 
 // Validation
@@ -671,21 +671,30 @@ TEST_CASE("simulation/invalid/flexibility") {
 TEST_CASE("results/terminal_values") {
     swr::results res;
 
-    res.compute_terminal_values({30, 10, 20});
-    CHECK(res.tv_minimum == 10.0f);
-    CHECK(res.tv_median == 20.0f);
-    CHECK(res.tv_maximum == 30.0f);
-    CHECK(res.tv_average == 20.0f);
+    res.tv.record(30, 10, 2026);
+    res.tv.record(10, 11, 2026);
+    res.tv.record(20, 12, 2026);
+    res.tv.compute();
+    CHECK(res.tv.worst == 10.0f);
+    CHECK(res.tv.median == 20.0f);
+    CHECK(res.tv.best == 30.0f);
+    CHECK(res.tv.average == 20.0f);
 
     // The upper of the two middle values
-    res.compute_terminal_values({40, 10, 30, 20});
-    CHECK(res.tv_median == 30.0f);
+    res.tv.record(40, 01, 2027);
+    res.tv.compute();
+    CHECK(res.tv.median == 30.0f);
 
-    res.compute_terminal_values({10, 20});
-    CHECK(res.tv_median == 20.0f);
+    res.tv.values.clear();
+    res.tv.record(10, 11, 2026);
+    res.tv.record(20, 12, 2026);
+    res.tv.compute();
+    CHECK(res.tv.median == 20.0f);
 
-    res.compute_terminal_values({10});
-    CHECK(res.tv_median == 10.0f);
+    res.tv.values.clear();
+    res.tv.record(10, 11, 2026);
+    res.tv.compute();
+    CHECK(res.tv.median == 10.0f);
 }
 
 TEST_CASE("results/spending") {

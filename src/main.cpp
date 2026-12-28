@@ -222,8 +222,8 @@ int fixed_scenario(const std::vector<std::string>& args, swr::Simulation method)
             std::cout << "         Worst duration: " << scenario.years * 12 << " months\n";
         }
 
-        std::cout << "         Worst result: " << results.worst_tv << " (" << results.worst_tv_month << "/" << results.worst_tv_year << ")\n"
-                  << "          Best result: " << results.best_tv << " (" << results.best_tv_month << "/" << results.best_tv_year << ")\n"
+        std::cout << "         Worst result: " << results.tv.worst << " (" << results.tv.worst_month << "/" << results.tv.worst_year << ")\n"
+                  << "          Best result: " << results.tv.best << " (" << results.tv.best_month << "/" << results.tv.best_year << ")\n"
 
                   << "         Highest Eff. WR: " << results.highest_eff_wr << "% (" << results.highest_eff_wr_start_month << "/"
                   << results.highest_eff_wr_start_year << "->" << results.highest_eff_wr_year << ")\n"
@@ -3207,7 +3207,7 @@ int times_graph_scenario(const std::vector<std::string>& args) {
     size_t i = 0;
     for (size_t current_year = scenario.start_year; current_year <= scenario.end_year - scenario.years; ++current_year) {
         for (size_t current_month = 1; current_month <= 12; ++current_month) {
-            const auto    tv        = res.terminal_values[i++];
+            const auto    tv        = res.tv.values[i++];
             const int64_t timestamp = (current_year - 1970) * 365 * 24 * 3600 + (current_month - 1) * 31 * 24 * 3600;
 
             if (worst) {

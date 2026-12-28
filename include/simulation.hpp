@@ -9,6 +9,8 @@
 
 #include <vector>
 #include <cstdint>
+#include <algorithm>
+#include <numeric>
 
 #include "portfolio.hpp"
 #include "data.hpp"
@@ -168,6 +170,50 @@ struct scenario {
 
 std::ostream& operator<<(std::ostream& out, const scenario& scenario);
 
+struct terminal_stats {
+    std::vector<float> values;
+
+    float average = 0.0f;
+    float median  = 0.0f;
+    float best    = 0.0f;
+    float worst   = 0.0f;
+
+    size_t best_month  = 0;
+    size_t best_year   = 0;
+    size_t worst_month = 0;
+    size_t worst_year  = 0;
+
+    void record(float value, size_t month, size_t year) {
+        if (values.empty() || value > best) {
+            best       = value;
+            best_month = month;
+            best_year  = year;
+        }
+
+        if (values.empty() || value < worst) {
+            worst       = value;
+            worst_month = month;
+            worst_year  = year;
+        }
+
+        values.push_back(value);
+    }
+
+
+    void compute() {
+        if (values.empty()) {
+            return;
+        }
+
+        // Sort a copy, values must stay in the order of the simulations
+        auto sorted = values;
+        std::ranges::sort(sorted);
+
+        median  = sorted[sorted.size() / 2];
+        average = std::accumulate(sorted.begin(), sorted.end(), 0.0f) / sorted.size();
+    }
+};
+
 struct results {
     size_t successes = 0;
     size_t failures  = 0;
@@ -176,11 +222,6 @@ struct results {
     size_t flexible_failures  = 0;
 
     float success_rate = 0.0f;
-
-    float tv_average = 0.0f;
-    float tv_minimum = 0.0f;
-    float tv_maximum = 0.0f;
-    float tv_median  = 0.0f;
 
     size_t spending_years_compared = 0;
     float  spending_average             = 0.0f;
@@ -206,12 +247,8 @@ struct results {
     size_t highest_eff_wr_start_month = 0;
     float  highest_eff_wr             = 0.0f;
 
-    size_t worst_tv       = 0;
-    size_t worst_tv_month = 0;
-    size_t worst_tv_year  = 0;
-    size_t best_tv        = 0;
-    size_t best_tv_month  = 0;
-    size_t best_tv_year   = 0;
+    terminal_stats tv;      // In the money of the final year
+    terminal_stats tv_real; // In today's money
 
     float total_withdrawn    = 0;
     float withdrawn_per_year = 0;
@@ -219,9 +256,7 @@ struct results {
     std::string message;
     bool        error = false;
 
-    std::vector<float> terminal_values;
     std::vector<float> flexible;
-    void               compute_terminal_values(std::vector<float> terminal_values);
     void               compute_spending(std::vector<std::vector<float>>& terminal_values, size_t years);
 
     std::vector<std::vector<float>> spending;

@@ -578,37 +578,11 @@ void swr_simulation_period(swr::results&              res,
         }
     }
 
-    res.terminal_values.push_back(final_value);
-    res.flexible.push_back(context.flexible ? 1.0f : 0.0f);
+    res.tv.record(final_value, current_month, current_year);
+    res.tv_real.record(final_value / context.price_index, current_month, current_year);
 
     if (failure) {
         res.spending.pop_back();
-    }
-
-    // Record periods
-
-    if (!res.best_tv_year) {
-        res.best_tv_year  = current_year;
-        res.best_tv_month = current_month;
-        res.best_tv       = final_value;
-    }
-
-    if (!res.worst_tv_year) {
-        res.worst_tv_year  = current_year;
-        res.worst_tv_month = current_month;
-        res.worst_tv       = final_value;
-    }
-
-    if (final_value < res.worst_tv) {
-        res.worst_tv_year  = current_year;
-        res.worst_tv_month = current_month;
-        res.worst_tv       = final_value;
-    }
-
-    if (final_value > res.best_tv) {
-        res.best_tv_year  = current_year;
-        res.best_tv_month = current_month;
-        res.best_tv       = final_value;
     }
 }
 
@@ -639,8 +613,6 @@ swr::results swr_simulation_inside(swr::results& res, swr::scenario& scenario, s
     // 3. Do the actual simulation
 
     if (scenario.simulation == swr::Simulation::BACKTESTING) {
-        res.terminal_values.reserve(((scenario.end_year - scenario.start_year) - scenario.years) * 12);
-
         for (size_t current_year = scenario.start_year; current_year <= scenario.end_year - scenario.years; ++current_year) {
             for (size_t current_month = 1; current_month <= 12; ++current_month) {
                 swr_simulation_period<N>(res, scenario, withdraw_index, current_year, current_month, start_returns, start_exchanges, start_inflation, start_cape);
@@ -671,8 +643,6 @@ swr::results swr_simulation_inside(swr::results& res, swr::scenario& scenario, s
             }
         }
     } else if (scenario.simulation == swr::Simulation::BOOTSTRAPPING) {
-        res.terminal_values.reserve(scenario.simulations);
-
         std::random_device                    rd;
         std::default_random_engine            g(rd());
         std::uniform_int_distribution<size_t> dist(scenario.start_year, scenario.end_year);
@@ -722,8 +692,6 @@ swr::results swr_simulation_inside(swr::results& res, swr::scenario& scenario, s
             swr_simulation_period<N>(res, scenario, withdraw_index, scenario.start_year, 1, copy_start_returns, copy_start_exchanges, copy_start_inflation, copy_start_cape);
         }
     } else if (scenario.simulation == swr::Simulation::MONTE_CARLO) {
-        res.terminal_values.reserve(scenario.simulations);
-
         auto mean_data = [&scenario](const auto& data) {
             float mean = 0.0f;
             size_t count = 0;
@@ -829,10 +797,11 @@ swr::results swr_simulation_inside(swr::results& res, swr::scenario& scenario, s
     res.lowest_eff_wr *= 100.0f;
 
     res.success_rate = 100 * (res.successes / static_cast<float>(res.successes + res.failures));
-    res.compute_terminal_values(res.terminal_values);
+    res.tv.compute();
+    res.tv_real.compute();
     res.compute_spending(res.spending, scenario.years);
 
-    simulations += res.terminal_values.size();
+    simulations += res.tv.values.size();
 
     return res;
 }
@@ -1197,15 +1166,6 @@ swr::results swr::simulation(scenario& scenario) {
         res.error   = true;
         return res;
     }
-}
-
-void swr::results::compute_terminal_values(std::vector<float> terminal_values) {
-    std::ranges::sort(terminal_values);
-
-    tv_median  = terminal_values[terminal_values.size() / 2];
-    tv_minimum = terminal_values.front();
-    tv_maximum = terminal_values.back();
-    tv_average = std::accumulate(terminal_values.begin(), terminal_values.end(), 0.0f) / terminal_values.size();
 }
 
 void swr::results::compute_spending(std::vector<std::vector<float>>& yearly_spending, size_t years) {
