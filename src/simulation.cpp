@@ -580,6 +580,7 @@ void swr_simulation_period(swr::results&              res,
 
     res.tv.record(final_value, current_month, current_year);
     res.tv_real.record(final_value / context.price_index, current_month, current_year);
+    res.flexible.push_back(context.flexible ? 1.0f : 0.0f);
 
     if (failure) {
         res.spending.pop_back();
