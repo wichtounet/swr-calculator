@@ -760,7 +760,7 @@ swr::results swr_simulation_inside(swr::results& res, swr::scenario& scenario, s
             stdd_returns[i] = stddev_data(scenario.values[i], mean_returns[i]);
 
             mean_exchange_rates[i] = mean_data(scenario.exchange_rates[i]);
-            stdd_exchange_rates[i] = stddev_data(scenario.values[i], mean_exchange_rates[i]);
+            stdd_exchange_rates[i] = stddev_data(scenario.exchange_rates[i], mean_exchange_rates[i]);
         }
 
         std::random_device         rd;
@@ -769,11 +769,12 @@ swr::results swr_simulation_inside(swr::results& res, swr::scenario& scenario, s
         std::normal_distribution<float> dist_inflation(mean_inflation, stdd_inflation);
 
         std::array<std::normal_distribution<float>, N> dist_returns{};
-        std::array<std::normal_distribution<float>, N> dist_exchange_rates{};
+
+        // There is a single currency pair, so all the assets share the same draw
+        std::normal_distribution<float> dist_exchange(0.0f, 1.0f);
 
         for (size_t i = 0; i < N; ++i) {
-            dist_returns[i]        = std::normal_distribution<float>(mean_returns[i], stdd_returns[i]);
-            dist_exchange_rates[i] = std::normal_distribution<float>(mean_exchange_rates[i], stdd_exchange_rates[i]);
+            dist_returns[i] = std::normal_distribution<float>(mean_returns[i], stdd_returns[i]);
         }
 
         // Create copies of all data
@@ -799,12 +800,14 @@ swr::results swr_simulation_inside(swr::results& res, swr::scenario& scenario, s
                 const float log_inflation        = dist_inflation(g);
                 copy_inflation_data[month].value = std::exp(log_inflation);
 
+                const float exchange_draw = dist_exchange(g);
+
                 for (size_t i = 0; i < N; ++i) {
                     const float log_returns     = dist_returns[i](g);
                     copy_values[i][month].value = std::exp(log_returns);
 
                     if (scenario.exchange_set[i]) {
-                        const float log_exchange_rates      = dist_exchange_rates[i](g);
+                        const float log_exchange_rates      = mean_exchange_rates[i] + stdd_exchange_rates[i] * exchange_draw;
                         copy_exchange_rates[i][month].value = std::exp(log_exchange_rates);
                     }
                 }
