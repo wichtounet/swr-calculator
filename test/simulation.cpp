@@ -341,24 +341,53 @@ TEST_CASE("simulation/die_with_zero/bounds") {
     }
 }
 
-// Known bug: the exponent is negated as an unsigned number and the annuity factor is inverted, so the floor is always
-// used. Remove should_fail once this is fixed.
-TEST_CASE("simulation/vpw" * doctest::should_fail()) {
+TEST_CASE("simulation/vpw") {
     auto scenario        = single();
     scenario.wmethod     = swr::WithdrawalMethod::VPW;
     scenario.years       = 10;
-    scenario.dwz_floor   = 1.0f;
+    scenario.dwz_floor   = 0.0f;
     scenario.dwz_ceiling = 1000.0f;
 
     const auto res = swr::simulation(scenario);
 
     REQUIRE_FALSE(res.error);
     REQUIRE_FALSE(res.spending.empty());
+    REQUIRE(res.spending[0].size() == 10);
 
-    // The first payment of an annuity over 10 years at 5% is 12.3% of the portfolio. It goes down during the year since
-    // the portfolio has no returns.
-    CHECK(res.spending[0][0] > 100.0f);
-    CHECK(res.spending[0][0] < 130.0f);
+    // The first payment of an annuity at 5%, in percent of the portfolio, from 10 years to 1 year remaining
+    const std::vector<double> percentages{12.334, 13.399, 14.735, 16.459, 18.764, 21.998, 26.858, 34.973, 51.220, 100.0};
+
+    double value = 1000.0;
+    for (size_t year = 0; year < 10; ++year) {
+        CAPTURE(year);
+
+        // Each month uses a twelfth of the percentage of the year, on the current value
+        const double remaining = value * std::pow(1 - percentages[year] / 1200, 12);
+        CHECK(res.spending[0][year] == approx(value - remaining));
+        value = remaining;
+    }
+
+    CHECK(res.terminal_values[0] == approx(value));
+}
+
+TEST_CASE("simulation/vpw/bounds") {
+    auto scenario    = single();
+    scenario.wmethod = swr::WithdrawalMethod::VPW;
+
+    // Without bounds, more than 20% would be withdrawn the first year
+
+    SUBCASE("floor") {
+        scenario.years       = 2;
+        scenario.dwz_floor   = 480.0f;
+        scenario.dwz_ceiling = 480.0f;
+        CHECK(first_terminal_value(scenario) == approx(1000 - 2 * 480));
+    }
+
+    SUBCASE("ceiling") {
+        scenario.dwz_floor   = 0.0f;
+        scenario.dwz_ceiling = 60.0f;
+        CHECK(first_terminal_value(scenario) == approx(1000 - 5 * 60));
+    }
 }
 
 TEST_CASE("simulation/selection") {
