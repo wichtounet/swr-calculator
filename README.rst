@@ -13,6 +13,11 @@ This tool lets you compute the success rate of many different withdrawal rates a
 
 [This blog post](https://thepoorswiss.com/updated-trinity-study/) provides the background for what is about.
 
+Tests
+-----
+
+Run the unit tests with ``make test``, from the root of the repository. They use `doctest <https://github.com/doctest/doctest>`_, which is included in the ``test`` folder.
+
 Releases
 --------
 

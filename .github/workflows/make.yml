@@ -32,6 +32,9 @@ jobs:
     - name: Build binaries
       run: make -j5 release_debug compiler=${{ matrix.compiler }}
 
+    - name: Run unit tests
+      run: make -j5 test compiler=${{ matrix.compiler }}
+
   image:
     name: Docker image and release
     needs: build
