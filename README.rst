@@ -16,7 +16,7 @@ This tool lets you compute the success rate of many different withdrawal rates a
 Tests
 -----
 
-Run the unit tests with ``make test``, from the root of the repository. They use `doctest <https://github.com/doctest/doctest>`_, which is included in the ``test`` folder.
+Run the unit tests with ``make test``, from the root of the repository. They use `doctest <https://github.com/doctest/doctest>`_, which is included as a submodule.
 
 Releases
 --------
