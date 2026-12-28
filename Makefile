@@ -20,7 +20,7 @@ $(eval $(call auto_add_executable,swr_calculator))
 
 # The tests use everything except the main function
 TEST_FILES := $(wildcard test/*.cpp)
-$(eval $(call test_folder_compile,))
+$(eval $(call test_folder_compile,,-isystem doctest/doctest))
 $(eval $(call add_executable,swr_calculator_test,$(filter-out src/main.cpp,$(wildcard src/*.cpp)) $(TEST_FILES)))
 AUTO_CXX_SRC_FILES += $(TEST_FILES)
 
