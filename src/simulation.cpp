@@ -320,14 +320,14 @@ bool withdraw(const swr::scenario& scenario, swr::context& context, std::array<f
         if (scenario.social_security) {
             if ((context.months / 12.0f) >= scenario.social_delay) {
                 withdrawal_amount -= (scenario.social_coverage * withdrawal_amount);
-                withdrawal_amount -= scenario.social_amount / 12.0f;
+                withdrawal_amount -= scenario.social_amount / (12.0f / periods);
             }
         }
 
         // Extra income (without delay) means we have less to withdraw
         if (scenario.extra_income) {
             withdrawal_amount -= scenario.extra_income_coverage * (scenario.initial_value * (scenario.wr / 100.0f) / (12.0f / periods));
-            withdrawal_amount -= scenario.extra_income_amount / 12.0f;
+            withdrawal_amount -= scenario.extra_income_amount / (12.0f / periods);
         }
 
         // Note: We divide by periods so that we can properly record "monthly" spending
