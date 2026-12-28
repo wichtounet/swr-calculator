@@ -419,9 +419,9 @@ void server_simple_api(const httplib::Request& req, httplib::Response& res) {
     ss << "  \"failures\": " << results.failures << ",\n";
     ss << "  \"success_rate\": " << results.success_rate << ",\n";
     ss << "  \"tv_average\": " << results.tv.average << ",\n";
-    ss << "  \"tv_minimum\": " << results.tv.worst << ",\n";
-    ss << "  \"tv_maximum\": " << results.tv.best << ",\n";
     ss << "  \"tv_median\": " << results.tv.median << ",\n";
+    ss << "  \"real_tv_average\": " << results.tv_real.average << ",\n";
+    ss << "  \"real_tv_median\": " << results.tv_real.median << ",\n";
     ss << "  \"worst_duration\": " << results.worst_duration << ",\n";
     ss << "  \"worst_starting_month\": " << results.worst_starting_month << ",\n";
     ss << "  \"worst_starting_year\": " << results.worst_starting_year << ",\n";
