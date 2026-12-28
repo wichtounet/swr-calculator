@@ -180,6 +180,7 @@ struct results {
     float tv_maximum = 0.0f;
     float tv_median  = 0.0f;
 
+    size_t spending_years_compared = 0;
     float  spending_average             = 0.0f;
     float  spending_minimum             = 0.0f;
     float  spending_maximum             = 0.0f;
@@ -230,6 +231,12 @@ struct results {
             worst_starting_month = current_month;
             worst_starting_year  = current_year;
         }
+    }
+
+    float spending_percentage(size_t count) const {
+        return spending_years_compared
+            ? 100.0f * static_cast<float>(count) / static_cast<float>(spending_years_compared)
+            : 0.0f;
     }
 };
 

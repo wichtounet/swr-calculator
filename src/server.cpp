@@ -440,6 +440,10 @@ void server_simple_api(const httplib::Request& req, httplib::Response& res) {
     ss << "  \"years_small_spending\": " << results.years_small_spending << ",\n";
     ss << "  \"years_volatile_up_spending\": " << results.years_volatile_up_spending << ",\n";
     ss << "  \"years_volatile_down_spending\": " << results.years_volatile_down_spending << ",\n";
+    ss << "  \"years_large_spending_percentage\": " << results.spending_percentage(results.years_large_spending) << ",\n";
+    ss << "  \"years_small_spending_percentage\": " << results.spending_percentage(results.years_small_spending) << ",\n";
+    ss << "  \"years_volatile_up_spending_percentage\": " << results.spending_percentage(results.years_volatile_up_spending) << ",\n";
+    ss << "  \"years_volatile_down_spending_percentage\": " << results.spending_percentage(results.years_volatile_down_spending) << ",\n";
     ss << R"(  "message": ")" << results.message << "\",\n";
     ss << "  \"error\": " << (results.error ? "true" : "false") << "\n";
     ss << "}}";

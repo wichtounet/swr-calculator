@@ -1221,6 +1221,8 @@ void swr::results::compute_spending(std::vector<std::vector<float>>& yearly_spen
         spending.push_back(std::accumulate(yearly.begin(), yearly.end(), 0.0f));
 
         for (size_t y = 1; y < yearly.size(); ++y) {
+            ++spending_years_compared;
+
             if (yearly[y] >= 1.5f * yearly[0]) {
                 ++years_large_spending;
             }
