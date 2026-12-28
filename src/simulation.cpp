@@ -330,7 +330,8 @@ bool withdraw(const swr::scenario& scenario, swr::context& context, std::array<f
             withdrawal_amount -= scenario.extra_income_amount / 12.0f;
         }
 
-        context.last_withdrawal_amount = withdrawal_amount;
+        // Note: We divide by periods so that we can properly record "monthly" spending
+        context.last_withdrawal_amount = withdrawal_amount / periods;
 
         // If we are not withdrawing anything, we return early
         if (withdrawal_amount <= 0.0f) {
