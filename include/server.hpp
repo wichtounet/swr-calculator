@@ -10,7 +10,14 @@
 #include <string>
 #include <vector>
 
+namespace httplib {
+class Server;
+} // namespace httplib
+
 namespace swr {
+
+// Register all the API endpoints on the given server
+void register_api(httplib::Server& server);
 
 int server(const std::vector<std::string>& args);
 
