@@ -18,4 +18,5 @@ fi
 
 echo "$response"
 
-grep -q '"success_rate"' <<< "$response"
+# Fails if the response is not valid JSON or if the API returned an error
+jq -e '.results.error == false' <<< "$response"
