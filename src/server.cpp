@@ -460,6 +460,17 @@ void server_simple_api(const httplib::Request& req, httplib::Response& res) {
     ss << "  \"years_small_spending_percentage\": " << results.spending_percentage(results.years_small_spending) << ",\n";
     ss << "  \"years_volatile_up_spending_percentage\": " << results.spending_percentage(results.years_volatile_up_spending) << ",\n";
     ss << "  \"years_volatile_down_spending_percentage\": " << results.spending_percentage(results.years_volatile_down_spending) << ",\n";
+    ss << "  \"wr_results\": {\n";
+
+    for (float wr = 3.0f; wr < 6.0f; wr += 0.25f) {
+        auto wr_scenario = scenario;
+        wr_scenario.wr = wr;
+        auto wr_results = simulation(wr_scenario);
+
+        ss << "  \"" << wr << "\": " << wr_results.success_rate << ",\n";
+    }
+
+    ss << "  },\n";
     ss << R"(  "message": ")" << results.message << "\",\n";
     ss << "  \"error\": " << (results.error ? "true" : "false") << "\n";
     ss << "}}";
