@@ -8,6 +8,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <vector>
 
 #include <httplib.h>
 
@@ -230,6 +231,53 @@ httplib::Params with(httplib::Params params, const std::string& name, const std:
     return params;
 }
 
+// The value of a numeric field, as written in the response
+std::string field(const std::string& body, const std::string& name) {
+    const auto key   = "\"" + name + "\": ";
+    const auto start = body.find(key);
+    REQUIRE(start != std::string::npos);
+
+    const auto value = start + key.size();
+    return body.substr(value, body.find_first_of(",\n", value) - value);
+}
+
+struct graph_point {
+    std::string wr;
+    std::string success_rate;
+};
+
+// The content of wr_results, in the order of the response, including any duplicate
+std::vector<graph_point> parse_graph(const std::string& body) {
+    const std::string key   = "\"wr_results\": {";
+    const auto        start = body.find(key);
+    REQUIRE(start != std::string::npos);
+
+    const auto end = body.find('}', start);
+    REQUIRE(end != std::string::npos);
+
+    std::vector<graph_point> graph;
+
+    size_t pos = start + key.size();
+    while ((pos = body.find('"', pos)) < end) {
+        const auto wr_end = body.find('"', pos + 1);
+        const auto wr     = body.substr(pos + 1, wr_end - pos - 1);
+        graph.emplace_back(wr, field(body.substr(pos, end - pos), wr));
+        pos = wr_end + 1;
+    }
+
+    return graph;
+}
+
+std::vector<std::string> graph_rates(const std::vector<graph_point>& graph) {
+    std::vector<std::string> rates;
+    for (const auto& point : graph) {
+        rates.push_back(point.wr);
+    }
+    return rates;
+}
+
+const std::vector<std::string> default_rates{"3.00", "3.25", "3.50", "3.75", "4.00", "4.25", "4.50", "4.75", "5.00", "5.25", "5.50", "5.75", "6.00"};
+
 const httplib::Params simple_params{
         {"inflation", "us_inflation"}, {"years", "30"}, {"wr", "4"}, {"start", "1871"}, {"end", "2024"}, {"portfolio", "us_stocks:60;us_bonds:40;"}};
 
@@ -291,6 +339,67 @@ TEST_CASE("server/simple/json") {
 
     // The number of years is reduced, with a message
     check_response(server.get("/api/simple", with(simple_params, "years", "500")), false);
+}
+
+TEST_CASE("server/simple/wr_results/rates") {
+    const test_server server;
+
+    // These rates are already in the graph, once rounded to two decimals
+    for (const auto* wr : {"3", "4", "5.75", "6", "2.999", "3.001", "4.249", "6.001"}) {
+        CAPTURE(wr);
+        const auto graph = parse_graph(server.get("/api/simple", with(simple_params, "wr", wr)));
+        CHECK(graph_rates(graph) == default_rates);
+    }
+
+    // The other rates are added to the graph, in order
+    struct extra_rate {
+        const char* wr;
+        const char* name;
+        size_t      position;
+    };
+
+    for (const auto& [wr, name, position] : {extra_rate{"0", "0.00", 0},
+                                             {"2.5", "2.50", 0},
+                                             {"3.1", "3.10", 1},
+                                             {"4.6", "4.60", 7},
+                                             {"5.9", "5.90", 12},
+                                             {"6.5", "6.50", 13},
+                                             {"100", "100.00", 13}}) {
+        CAPTURE(wr);
+        const auto body  = server.get("/api/simple", with(simple_params, "wr", wr));
+        const auto graph = parse_graph(body);
+
+        auto expected = default_rates;
+        expected.insert(expected.begin() + position, name);
+        REQUIRE(graph_rates(graph) == expected);
+        CHECK(graph[position].success_rate == field(body, "success_rate"));
+    }
+}
+
+TEST_CASE("server/simple/wr_results/values") {
+    const test_server server;
+
+    for (const auto* rebalance : {"none", "monthly", "yearly", "threshold"}) {
+        CAPTURE(rebalance);
+        const auto params = with(simple_params, "rebalance", rebalance);
+        const auto graph  = parse_graph(server.get("/api/simple", params));
+        REQUIRE(graph_rates(graph) == default_rates);
+
+        // Withdrawing more can never be safer
+        for (size_t i = 1; i < graph.size(); ++i) {
+            CAPTURE(graph[i].wr);
+            CHECK(std::stof(graph[i].success_rate) <= std::stof(graph[i - 1].success_rate));
+        }
+
+        // The graph must match the result of a complete simulation
+        for (const size_t i : {0, 3, 7, 12}) {
+            CAPTURE(graph[i].wr);
+            CHECK(graph[i].success_rate == field(server.get("/api/simple", with(params, "wr", graph[i].wr)), "success_rate"));
+        }
+
+        // Make sure that the comparisons are not between constants
+        CHECK(graph.front().success_rate != graph.back().success_rate);
+    }
 }
 
 TEST_CASE("server/simple/json/error") {
