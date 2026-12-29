@@ -144,13 +144,16 @@ std::vector<swr::allocation> parse_valid_portfolio(const std::string& portfolio_
         }
     }
 
-    auto portfolio = swr::parse_portfolio(portfolio_str, false);
+    auto portfolio = swr::parse_portfolio(portfolio_str, true);
 
+    // Reject any invalid asset
     for (const auto& position : portfolio) {
-        if (!valid_asset(position.asset) || !(position.allocation > 0.0f && position.allocation <= max_amount)) {
+        if (!valid_asset(position.asset) || !(position.allocation >= 0.0f && position.allocation <= max_amount)) {
             return {};
         }
     }
+
+    std::erase_if(portfolio, [](const auto& position) { return position.allocation == 0.0f; });
 
     return portfolio;
 }
@@ -182,7 +185,7 @@ void server_simple_api(const httplib::Request& req, httplib::Response& res) {
     }
 
     if (!valid_inflation(inflation)) {
-        set_error(res, "Error: Invalid inflation");
+        set_error(res, "Invalid inflation");
         return;
     }
 
@@ -215,8 +218,8 @@ void server_simple_api(const httplib::Request& req, httplib::Response& res) {
         scenario.portfolio = parse_valid_portfolio(portfolio_base);
     }
 
-    if (swr::total_allocation(scenario.portfolio) != 100.0f) {
-        set_error(res, "Error: Invalid portfolio (must sum to 100%)");
+    if (std::abs(swr::total_allocation(scenario.portfolio) - 100.0f) >= 0.5f) {
+        set_error(res, "Invalid portfolio (must sum to 100%)");
         return;
     }
 
@@ -384,7 +387,7 @@ void server_simple_api(const httplib::Request& req, httplib::Response& res) {
     }
 
     if (scenario.portfolio.empty()) {
-        set_error(res, "Error: Invalid portfolio");
+        set_error(res, "Invalid portfolio");
         return;
     }
 
@@ -809,7 +812,7 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
     }
 
     if (portfolio.empty()) {
-        set_error(res, "Error: Invalid portfolio");
+        set_error(res, "Invalid portfolio");
         return;
     }
 
@@ -817,7 +820,7 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
     auto cagr_returns = swr::to_cagr_returns(portfolio, 20);
 
     if (cagr_returns.empty()) {
-        set_error(res, "Error: Not enough historical data for this portfolio");
+        set_error(res, "Not enough historical data for this portfolio");
         return;
     }
 
