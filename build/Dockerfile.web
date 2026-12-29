@@ -7,7 +7,7 @@ WORKDIR /src
 
 COPY . .
 
-RUN make -j"$(nproc)" release_debug MARCH="$MARCH"
+RUN make -j"$(nproc)" release MARCH="$MARCH"
 
 # Must not be older than the Alpine version of the builder
 FROM alpine:3.23
@@ -23,4 +23,4 @@ WORKDIR /bin/
 CMD ["/bin/swr_calculator", "server", "0.0.0.0", "80"]
 
 COPY stock-data /bin/stock-data
-COPY --from=builder /src/release_debug/gcc-15/bin/swr_calculator /bin/swr_calculator
+COPY --from=builder /src/release/gcc-15/bin/swr_calculator /bin/swr_calculator
