@@ -477,7 +477,7 @@ void server_simple_api(const httplib::Request& req, httplib::Response& res) {
             ss << "  \"" << wr << "\": " << wr_results.success_rate << ",\n";
         }
 
-        if (scenario.wr > wr && scenario.wr < wr + 0.25f) {
+        if (scenario.wr > wr && scenario.wr < wr + 0.25f && scenario.wr < 6.0f) {
             ss << "  \"" << scenario.wr << "\": " << results.success_rate << ",\n";
         }
     }
@@ -485,6 +485,9 @@ void server_simple_api(const httplib::Request& req, httplib::Response& res) {
     if (scenario.wr > 6.0f) {
         ss << "  \"" << scenario.wr << "\": " << results.success_rate << ",\n";
     }
+
+    ss.seekp(-2, ss.cur);
+    ss << "\n";
 
     ss << "  },\n";
     ss << R"(  "message": ")" << results.message << "\",\n";
