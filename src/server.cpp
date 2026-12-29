@@ -462,12 +462,28 @@ void server_simple_api(const httplib::Request& req, httplib::Response& res) {
     ss << "  \"years_volatile_down_spending_percentage\": " << results.spending_percentage(results.years_volatile_down_spending) << ",\n";
     ss << "  \"wr_results\": {\n";
 
-    for (float wr = 3.0f; wr < 6.0f; wr += 0.25f) {
-        auto wr_scenario = scenario;
-        wr_scenario.wr = wr;
-        auto wr_results = simulation(wr_scenario);
+    if (scenario.wr < 3.0f) {
+        ss << "  \"" << scenario.wr << "\": " << results.success_rate << ",\n";
+    }
 
-        ss << "  \"" << wr << "\": " << wr_results.success_rate << ",\n";
+    for (float wr = 3.0f; wr < 6.0f; wr += 0.25f) {
+        if (wr == scenario.wr) {
+            ss << "  \"" << scenario.wr << "\": " << results.success_rate << ",\n";
+        } else {
+            auto wr_scenario = scenario;
+            wr_scenario.wr = wr;
+            auto wr_results = simulation(wr_scenario);
+
+            ss << "  \"" << wr << "\": " << wr_results.success_rate << ",\n";
+        }
+
+        if (scenario.wr > wr && scenario.wr < wr + 0.25f) {
+            ss << "  \"" << scenario.wr << "\": " << results.success_rate << ",\n";
+        }
+    }
+
+    if (scenario.wr > 6.0f) {
+        ss << "  \"" << scenario.wr << "\": " << results.success_rate << ",\n";
     }
 
     ss << "  },\n";
