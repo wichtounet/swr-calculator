@@ -462,32 +462,38 @@ void server_simple_api(const httplib::Request& req, httplib::Response& res) {
     ss << "  \"years_volatile_down_spending_percentage\": " << results.spending_percentage(results.years_volatile_down_spending) << ",\n";
     ss << "  \"wr_results\": {\n";
 
-    std::vector<float> wr_rates;
-    for (float wr = 3.0f; wr <= 6.0f; wr += 0.25f) {
-        wr_rates.push_back(wr);
-    }
-
-    // Add the requested rate, unless it has the same name as another rate, once rounded
-    auto wr_name = [](float wr) { return std::format("{:.2f}", wr); };
-    if (!std::ranges::contains(wr_rates, wr_name(scenario.wr), wr_name)) {
-        wr_rates.insert(std::ranges::upper_bound(wr_rates, scenario.wr), scenario.wr);
-    }
-
-    for (const float wr : wr_rates) {
-        float success_rate = results.success_rate;
-
-        if (wr != scenario.wr) {
-            auto wr_scenario       = scenario;
-            wr_scenario.wr         = wr;
-            wr_scenario.light_mode = true;
-            success_rate           = simulation(wr_scenario).success_rate;
+    if (!results.error) {
+        std::vector<float> wr_rates;
+        for (float wr = 3.0f; wr <= 6.0f; wr += 0.25f) {
+            wr_rates.push_back(wr);
         }
 
-        ss << "  \"" << wr_name(wr) << "\": " << success_rate << ",\n";
-    }
+        // Add the requested rate, unless it has the same name as another rate, once rounded
+        auto wr_name = [](float wr) { return std::format("{:.2f}", wr); };
+        if (!std::ranges::contains(wr_rates, wr_name(scenario.wr), wr_name)) {
+            wr_rates.insert(std::ranges::upper_bound(wr_rates, scenario.wr), scenario.wr);
+        }
 
-    ss.seekp(-2, ss.cur);
-    ss << "\n";
+        auto wr_scenario = scenario;
+        wr_scenario.light_mode = true;
+        auto wr_results = swr::success_rates(wr_scenario, wr_rates);
+
+        if (wr_results.error){
+            results.error = true;
+            results.message = wr_results.message;
+        } else {
+            for (size_t i = 0; i < wr_rates.size(); ++i) {
+                const float wr = wr_rates[i];
+                const float success_rate = wr_results.success_rates[i];
+                
+                if (i < wr_rates.size() - 1) {
+                    ss << "  \"" << wr_name(wr) << "\": " << success_rate << ",\n";
+                } else {
+                    ss << "  \"" << wr_name(wr) << "\": " << success_rate << "\n";
+                }
+            }
+        }
+    }
 
     ss << "  },\n";
     ss << R"(  "message": ")" << results.message << "\",\n";

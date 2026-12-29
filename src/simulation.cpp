@@ -25,6 +25,12 @@ namespace {
 
 size_t simulations = 0;
 
+struct rate_search {
+    const std::vector<float>& rates;
+    std::vector<size_t>       successes;
+    size_t                    periods = 0;
+};
+
 // In percent
 constexpr const float monthly_rebalancing_cost   = 0.005;
 constexpr const float yearly_rebalancing_cost    = 0.01;
@@ -592,7 +598,7 @@ void swr_simulation_period(swr::results&              res,
 }
 
 template <size_t N>
-swr::results swr_simulation_inside(swr::results& res, swr::scenario& scenario, size_t withdraw_index) {
+swr::results swr_simulation_inside(swr::results& res, swr::scenario& scenario, size_t withdraw_index, rate_search* search) {
     auto start_tp = chr::high_resolution_clock::now();
 
     auto& inflation_data = scenario.inflation_data;
@@ -620,7 +626,11 @@ swr::results swr_simulation_inside(swr::results& res, swr::scenario& scenario, s
     if (scenario.simulation == swr::Simulation::BACKTESTING) {
         for (size_t current_year = scenario.start_year; current_year <= scenario.end_year - scenario.years; ++current_year) {
             for (size_t current_month = 1; current_month <= 12; ++current_month) {
-                swr_simulation_period<N>(res, scenario, withdraw_index, current_year, current_month, start_returns, start_exchanges, start_inflation, start_cape);
+                if (search) {
+                    search_period<N>(*search, res, scenario, withdraw_index, current_year, current_month, start_returns, start_exchanges, start_inflation, start_cape);
+                } else {
+                    swr_simulation_period<N>(res, scenario, withdraw_index, current_year, current_month, start_returns, start_exchanges, start_inflation, start_cape);
+                }
 
                 // After each starting point, we check if we should timeout
 
@@ -694,7 +704,11 @@ swr::results swr_simulation_inside(swr::results& res, swr::scenario& scenario, s
                 overwrite_year(replacement_inflation, copy_start_inflation + year * 12);
             }
 
-            swr_simulation_period<N>(res, scenario, withdraw_index, scenario.start_year, 1, copy_start_returns, copy_start_exchanges, copy_start_inflation, copy_start_cape);
+            if (search) {
+                search_period<N>(*search, res, scenario, withdraw_index, scenario.start_year, 1, copy_start_returns, copy_start_exchanges, copy_start_inflation, copy_start_cape);
+            } else {
+                swr_simulation_period<N>(res, scenario, withdraw_index, scenario.start_year, 1, copy_start_returns, copy_start_exchanges, copy_start_inflation, copy_start_cape);
+            }
         }
     } else if (scenario.simulation == swr::Simulation::MONTE_CARLO) {
         auto mean_data = [&scenario](const auto& data) {
@@ -788,7 +802,11 @@ swr::results swr_simulation_inside(swr::results& res, swr::scenario& scenario, s
                 }
             }
 
-            swr_simulation_period<N>(res, scenario, withdraw_index, scenario.start_year, 1, copy_start_returns, copy_start_exchanges, copy_start_inflation, copy_start_cape);
+            if (search) {
+                search_period<N>(*search, res, scenario, withdraw_index, scenario.start_year, 1, copy_start_returns, copy_start_exchanges, copy_start_inflation, copy_start_cape);
+            } else {
+                swr_simulation_period<N>(res, scenario, withdraw_index, scenario.start_year, 1, copy_start_returns, copy_start_exchanges, copy_start_inflation, copy_start_cape);
+            }
         }
     } else {
         res.error   = true;
@@ -812,7 +830,7 @@ swr::results swr_simulation_inside(swr::results& res, swr::scenario& scenario, s
 }
 
 template <size_t N>
-swr::results swr_simulation(swr::scenario& scenario) {
+swr::results swr_simulation(swr::scenario& scenario, rate_search * search) {
     auto& inflation_data = scenario.inflation_data;
     auto& values         = scenario.values;
     auto& exchange_rates = scenario.exchange_rates;
@@ -1080,8 +1098,64 @@ swr::results swr_simulation(swr::scenario& scenario) {
         return res;
     }
 
-    return swr_simulation_inside<N>(res, scenario, withdraw_index);
+    return swr_simulation_inside<N>(res, scenario, withdraw_index, search);
 }
+// Find the highest successful rate for one starting month
+template <size_t N, typename... Args>
+void search_period(rate_search& search, swr::results& res, swr::scenario& scenario, Args... args) {
+    size_t lo = 0;
+    size_t hi = search.rates.size();
+
+    while (lo < hi) {
+        const size_t mid = (lo + hi) / 2;
+
+        scenario.wr       = search.rates[mid];
+        const auto before = res.successes;
+        swr_simulation_period<N>(res, scenario, args...);
+
+        if (res.successes > before) {
+            lo = mid + 1; // Success, try a higher rate
+        } else {
+            hi = mid; // Failure, try a lower rate
+        }
+    }
+
+    // All the rates below lo are successful
+    for (size_t i = 0; i < lo; ++i) {
+        ++search.successes[i];
+    }
+
+    ++search.periods;
+}
+
+swr::results run_simulation(swr::scenario& scenario, rate_search* search) {
+    const size_t number_of_assets = scenario.portfolio.size();
+
+    switch (number_of_assets) {
+    case 1:
+        return swr_simulation<1>(scenario, search);
+    case 2:
+        return swr_simulation<2>(scenario, search);
+    case 3:
+        return swr_simulation<3>(scenario, search);
+    case 4:
+        return swr_simulation<4>(scenario, search);
+    case 5:
+        return swr_simulation<5>(scenario, search);
+    case 6:
+        return swr_simulation<6>(scenario, search);
+    case 7:
+        return swr_simulation<7>(scenario, search);
+    case 8:
+        return swr_simulation<8>(scenario, search);
+    default:
+        swr::results res;
+        res.message = "The number of assets is too high";
+        res.error   = true;
+        return res;
+    }
+}
+
 
 } // end of anonymous namespace
 
@@ -1145,32 +1219,26 @@ std::ostream& swr::operator<<(std::ostream& out, const WithdrawalSelection& wsel
     return out << "Unknown withdrawal method";
 }
 
-swr::results swr::simulation(scenario& scenario) {
-    const size_t number_of_assets = scenario.portfolio.size();
+swr::graph_results swr::success_rates(scenario scenario, const std::vector<float>& rates) {
+    rate_search search{rates, std::vector<size_t>(rates.size())};
 
-    switch (number_of_assets) {
-    case 1:
-        return swr_simulation<1>(scenario);
-    case 2:
-        return swr_simulation<2>(scenario);
-    case 3:
-        return swr_simulation<3>(scenario);
-    case 4:
-        return swr_simulation<4>(scenario);
-    case 5:
-        return swr_simulation<5>(scenario);
-    case 6:
-        return swr_simulation<6>(scenario);
-    case 7:
-        return swr_simulation<7>(scenario);
-    case 8:
-        return swr_simulation<8>(scenario);
-    default:
-        swr::results res;
-        res.message = "The number of assets is too high";
-        res.error   = true;
-        return res;
+    auto res = run_simulation(scenario, &search);
+
+    graph_results graph;
+    graph.message = res.message;
+    graph.error   = res.error;
+
+    if (!res.error) {
+        for (auto count : search.successes) {
+            graph.success_rates.push_back(100.0f * count / search.periods);
+        }
     }
+
+    return graph;
+}
+
+swr::results swr::simulation(scenario& scenario) {
+    return run_simulation(scenario, nullptr);
 }
 
 void swr::results::compute_spending(std::vector<std::vector<float>>& yearly_spending, size_t years) {

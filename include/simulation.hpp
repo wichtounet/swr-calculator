@@ -281,6 +281,14 @@ struct results {
 
 results simulation(scenario& scenario);
 
+struct graph_results {
+    std::vector<float> success_rates; // One per rate, in the same order
+    std::string        message;
+    bool               error = false;
+};
+
+graph_results success_rates(scenario scenario, const std::vector<float>& rates);
+
 size_t simulations_ran();
 
 } // namespace swr
