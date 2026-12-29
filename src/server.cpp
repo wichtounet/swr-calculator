@@ -466,7 +466,7 @@ void server_simple_api(const httplib::Request& req, httplib::Response& res) {
         ss << "  \"" << scenario.wr << "\": " << results.success_rate << ",\n";
     }
 
-    for (float wr = 3.0f; wr < 6.0f; wr += 0.25f) {
+    for (float wr = 3.0f; wr <= 6.0f; wr += 0.25f) {
         if (wr == scenario.wr) {
             ss << "  \"" << scenario.wr << "\": " << results.success_rate << ",\n";
         } else {
