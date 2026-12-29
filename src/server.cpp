@@ -1113,6 +1113,12 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
 
 } // namespace
 
+void swr::register_api(httplib::Server& server) {
+    server.Get("/api/simple", &server_simple_api);
+    server.Get("/api/retirement", &server_retirement_api);
+    server.Get("/api/fi_planner", &server_fi_planner_api);
+}
+
 int swr::server(const std::vector<std::string>& args) {
     if (args.size() < 3) {
         std::cout << "Not enough arguments for server\n";
@@ -1124,9 +1130,7 @@ int swr::server(const std::vector<std::string>& args) {
 
     httplib::Server server;
 
-    server.Get("/api/simple", &server_simple_api);
-    server.Get("/api/retirement", &server_retirement_api);
-    server.Get("/api/fi_planner", &server_fi_planner_api);
+    register_api(server);
 
     install_signal_handler();
 
