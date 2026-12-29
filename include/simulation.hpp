@@ -153,6 +153,8 @@ struct scenario {
     Simulation simulation        = Simulation::BACKTESTING;
     bool       strict_validation = true;
 
+    bool light_mode = false;
+
     bool is_failure(const context& context, float current_value) const {
         // If it's not the end, we simply need to not run out of money
         if (!context.end()) {

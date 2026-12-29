@@ -521,13 +521,15 @@ void swr_simulation_period(swr::results&              res,
             // Monthly withdrawal
             step([&]() { return withdraw(scenario, context, current_values, market_values, cape); });
 
-            // Record yearly spending by accumulating monthly spending up to the end of the year
-            if ((context.months - 1) % 12 == 0) {
-                res.spending.back().push_back(context.last_withdrawal_amount);
-                res.rel_spending.back().push_back(context.last_withdrawal_amount / value_before_withdrawal);
-            } else {
-                res.spending.back().back() += context.last_withdrawal_amount;
-                res.rel_spending.back().back() += (context.last_withdrawal_amount / value_before_withdrawal);
+            if (!scenario.light_mode) {
+                // Record yearly spending by accumulating monthly spending up to the end of the year
+                if ((context.months - 1) % 12 == 0) {
+                    res.spending.back().push_back(context.last_withdrawal_amount);
+                    res.rel_spending.back().push_back(context.last_withdrawal_amount / value_before_withdrawal);
+                } else {
+                    res.spending.back().back() += context.last_withdrawal_amount;
+                    res.rel_spending.back().back() += (context.last_withdrawal_amount / value_before_withdrawal);
+                }
             }
         }
 
@@ -538,7 +540,7 @@ void swr_simulation_period(swr::results&              res,
 
         // Record effective withdrawal rates
 
-        if (failure) {
+        if (failure && !scenario.light_mode) {
             auto eff_wr = context.year_withdrawn / context.year_start_value;
 
             if (!res.lowest_eff_wr_year || eff_wr < res.lowest_eff_wr) {
@@ -578,12 +580,14 @@ void swr_simulation_period(swr::results&              res,
         }
     }
 
-    res.tv.record(final_value, current_month, current_year);
-    res.tv_real.record(final_value / context.price_index, current_month, current_year);
-    res.flexible.push_back(context.flexible ? 1.0f : 0.0f);
+    if (!scenario.light_mode) {
+        res.tv.record(final_value, current_month, current_year);
+        res.tv_real.record(final_value / context.price_index, current_month, current_year);
+        res.flexible.push_back(context.flexible ? 1.0f : 0.0f);
 
-    if (failure) {
-        res.spending.pop_back();
+        if (failure) {
+            res.spending.pop_back();
+        }
     }
 }
 

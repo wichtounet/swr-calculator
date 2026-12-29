@@ -472,6 +472,7 @@ void server_simple_api(const httplib::Request& req, httplib::Response& res) {
         } else {
             auto wr_scenario = scenario;
             wr_scenario.wr = wr;
+            wr_scenario.light_mode = true;
             auto wr_results = simulation(wr_scenario);
 
             ss << "  \"" << wr << "\": " << wr_results.success_rate << ",\n";
