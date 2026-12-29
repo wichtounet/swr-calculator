@@ -29,6 +29,7 @@ struct rate_search {
     const std::vector<float>& rates;
     std::vector<size_t>       successes;
     size_t                    periods = 0;
+    size_t                    previous = 0;
 };
 
 // In percent
@@ -1103,11 +1104,31 @@ swr::results swr_simulation(swr::scenario& scenario, rate_search * search) {
 // Find the highest successful rate for one starting month
 template <size_t N, typename... Args>
 void search_period(rate_search& search, swr::results& res, swr::scenario& scenario, Args... args) {
-    size_t lo = 0;
-    size_t hi = search.rates.size();
+    const auto n = search.rates.size();
+
+    // All the rates before lo are successful and all the rates from hi are failures
+    size_t lo   = 0;
+    size_t hi   = n;
+    size_t step = 1;
 
     while (lo < hi) {
-        const size_t mid = (lo + hi) / 2;
+        size_t mid = 0;
+
+        if (lo > 0 && hi < n) {
+            // There is a success and a failure, search between them
+            mid = (lo + hi) / 2;
+        } else if (lo > 0) {
+            // Only successes so far, move up faster and faster
+            mid = std::min(lo + step - 1, hi - 1);
+            step *= 2;
+        } else if (hi < n) {
+            // Only failures so far, move down faster and faster
+            mid = hi - std::min(step, hi);
+            step *= 2;
+        } else {
+            // Consecutive starting months generally have very close results
+            mid = std::min(search.previous, n - 1);
+        }
 
         scenario.wr       = search.rates[mid];
         const auto before = res.successes;
@@ -1125,6 +1146,7 @@ void search_period(rate_search& search, swr::results& res, swr::scenario& scenar
         ++search.successes[i];
     }
 
+    search.previous = lo;
     ++search.periods;
 }
 
