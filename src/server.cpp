@@ -895,6 +895,9 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
     const bool fi_already = current_nw >= fi_number;
     bool       fi         = fi_already;
 
+    // Net worth at the time of retirement, in today's money
+    float retirement_nw = current_nw;
+
     const float social_yearly_2 = 13.0f * social_amount_2;
 
     float contribution_3a = 7258;
@@ -993,6 +996,10 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
 
                 ++months; // One more month to reach FI
             } else {
+                if (!fi) {
+                    retirement_nw = current_nw / inflation;
+                }
+
                 fi = true;
 
                 // There are two cases based on social security
@@ -1036,41 +1043,42 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
 
     const unsigned retirement_year  = start_year + (start_month + months) / 12;
     const unsigned retirement_age_1 = retirement_year - birth_year_1;
-    unsigned       retirement_years = life_expectancy - retirement_age_1;
+    const unsigned retirement_age_2 = situation == "couple" ? retirement_year - birth_year_2 : 0;
 
-    unsigned retirement_age_2 = 0;
+    // Retirement lasts until the last death, a person can already be dead at this point
+    const unsigned retirement_years = end_year > retirement_year ? end_year - retirement_year : 0;
 
-    if (situation == "couple") {
-        retirement_age_2 = retirement_year - birth_year_2;
-        retirement_years = std::max(life_expectancy - retirement_age_1, life_expectancy - retirement_age_2);
-    }
+    // It is possible to never reach FI
+    const bool fi_reached = fi && retirement_years > 0;
 
     // Run the scenario through historical data to assess success rate
 
     float success_rate = 0.0f;
 
-    {
+    if (fi_reached) {
         swr::scenario scenario;
 
         // Don't run for too long
         scenario.timeout_msecs = 200;
 
-        scenario.wr = wr;
+        // Everything is in today's money. What is withdrawn is the expenses, regardless of the net worth.
+        scenario.initial_value = retirement_nw;
+        scenario.wr            = 100.0f * expenses / retirement_nw;
 
-        // Important to configure the initial value for social security and extra income to make sense
-        scenario.initial_value = std::max(fi_net_worth, fi_number);
+        // Enable social security for each person, if configured
+        auto add_pension = [&](float amount, unsigned social_year, unsigned death_year) {
+            if (amount > 0.0f && death_year >= retirement_year) {
+                const size_t delay = social_year > retirement_year ? social_year - retirement_year : 0;
+                scenario.pensions.push_back({delay, death_year - retirement_year + 1, amount});
+            }
+        };
 
-        // Enable social security if configured (simulation expects yearly, API expects monthly)
-        if (social_amount_1 > 0.0f) {
-            scenario.social_security = true;
-            scenario.social_delay    = retirement_year < social_year_1 ? social_year_1 - retirement_year : 0;
-            scenario.social_amount   = 12.0f * social_amount_1;
-        }
+        add_pension(social_yearly_1, social_year_1, death_year_1);
+        add_pension(social_yearly_2, social_year_2, death_year_2);
 
-        // Enable income if configured (simulation expects yearly, API expects monthly)
+        // The extra income is also indexed, for the entire retirement (simulation expects yearly, API expects monthly)
         if (extra_amount > 0.0f) {
-            scenario.extra_income        = true;
-            scenario.extra_income_amount = 12.0f * extra_amount;
+            scenario.pensions.push_back({0, retirement_years, 12.0f * extra_amount});
         }
 
         // For now cannot be configured
