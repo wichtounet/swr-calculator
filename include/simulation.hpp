@@ -79,6 +79,14 @@ struct context {
     }
 };
 
+// A pension received during a part of the simulation, in the money of the start of the simulation.
+// The amount follows inflation, like the withdrawals.
+struct pension {
+    size_t start  = 0;    // First year, from the start of the simulation
+    size_t end    = 0;    // Last year (excluded)
+    float  amount = 0.0f; // Yearly amount
+};
+
 struct scenario {
     std::vector<swr::allocation> portfolio;
     data_vector                  inflation_data;
@@ -130,6 +138,9 @@ struct scenario {
     size_t social_delay    = 0;
     float  social_coverage = 0.0f;
     float  social_amount   = 0.0f;
+
+    // Pensions indexed to inflation, there can be several of them
+    std::vector<pension> pensions;
 
     // Configuration for extra income
     bool  extra_income          = false;

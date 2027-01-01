@@ -5,6 +5,9 @@
 //  http://opensource.org/licenses/MIT)
 //=======================================================================
 
+#include <chrono>
+#include <cmath>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -430,4 +433,210 @@ TEST_CASE("server/fi_planner/json") {
     check_response(server.get("/api/fi_planner", with(fi_planner_params, "situation", "single")), false);
     check_response(server.get("/api/fi_planner", {}), true);
     check_response(server.get("/api/fi_planner", with(fi_planner_params, "situation", "\"invalid\"")), true);
+}
+
+namespace {
+
+std::chrono::year_month_day today() {
+    return std::chrono::floor<std::chrono::days>(std::chrono::system_clock::now());
+}
+
+int current_year() {
+    return static_cast<int>(today().year());
+}
+
+// The planner starts from the current date, so the tests use ages instead of fixed birth years
+std::string born(int age) {
+    return std::to_string(current_year() - age);
+}
+
+// The default values of the FI planner, for a person of 39 years
+const httplib::Params fi_planner_single{{"situation", "single"},
+                                        {"birth_year_1", born(39)},
+                                        {"birth_year_2", born(39)},
+                                        {"life_expectancy", "86"},
+                                        {"expenses", "60000"},
+                                        {"income_1", "50000"},
+                                        {"income_1_rate", "1"},
+                                        {"income_2", "50000"},
+                                        {"income_2_rate", "1"},
+                                        {"wr", "4"},
+                                        {"sr", "40"},
+                                        {"nw", "100000"},
+                                        {"portfolio", "us_stocks:100;"},
+                                        {"social_age", "65"},
+                                        {"social_amount_1", "1260"},
+                                        {"social_amount_2", "1260"},
+                                        {"extra_amount", "0"},
+                                        {"returns", "50"},
+                                        {"second_pillar_1_amount", "10000"},
+                                        {"second_pillar_1_age", "65"},
+                                        {"second_pillar_1_rate", "1.25"},
+                                        {"second_pillar_2_amount", "10000"},
+                                        {"second_pillar_2_age", "65"},
+                                        {"second_pillar_2_rate", "1.25"},
+                                        {"third_pillar_1_1_amount", "10000"},
+                                        {"third_pillar_1_1_age", "65"},
+                                        {"third_pillar_2_1_amount", "10000"},
+                                        {"third_pillar_2_1_age", "65"}};
+
+float planner(const test_server& server, const httplib::Params& params, const std::string& name) {
+    const auto body = server.get("/api/fi_planner", params);
+    check_response(body, false);
+    return std::stof(field(body, name));
+}
+
+// The net worth at the start of each year
+std::vector<float> planner_net_worth(const test_server& server, const httplib::Params& params) {
+    const auto body = server.get("/api/fi_planner", params);
+    check_response(body, false);
+
+    const std::string key   = "\"net_worth\": [";
+    const auto        start = body.find(key);
+    REQUIRE(start != std::string::npos);
+
+    std::stringstream  stream(body.substr(start + key.size()));
+    std::vector<float> values;
+    for (float value = 0.0f; stream >> value; stream.ignore()) {
+        values.push_back(value);
+    }
+    return values;
+}
+
+// The net worth is only a second pillar without interest, so it only changes with its contributions
+httplib::Params second_pillar_only(int age) {
+    auto params = fi_planner_single;
+    for (const auto* name : {"nw", "sr", "third_pillar_1_1_amount", "second_pillar_1_rate", "income_1_rate"}) {
+        params = with(params, name, "0");
+    }
+
+    params = with(params, "birth_year_1", born(age));
+    params = with(params, "income_1", "100000");
+    params = with(params, "second_pillar_1_amount", "1");
+    return with(params, "expenses", "1000000");
+}
+
+} // namespace
+
+TEST_CASE("server/fi_planner/success_rate/net_worth") {
+    const test_server server;
+
+    // With the same expenses, more money cannot be worse
+    const auto exact = planner(server, with(fi_planner_single, "nw", "1500000"), "success_rate");
+    const auto twice = planner(server, with(fi_planner_single, "nw", "3000000"), "success_rate");
+    CHECK(twice > exact);
+}
+
+TEST_CASE("server/fi_planner/success_rate/couple") {
+    const test_server server;
+
+    const auto couple = with(fi_planner_single, "situation", "couple");
+    CHECK(planner(server, with(couple, "social_amount_2", "2000"), "success_rate") > planner(server, with(couple, "social_amount_2", "0"), "success_rate"));
+}
+
+TEST_CASE("server/fi_planner/shortfall") {
+    const test_server server;
+
+    CHECK(planner(server, fi_planner_single, "shortfall_year") == 0);
+    CHECK(planner(server, with(fi_planner_single, "second_pillar_1_amount", "1000000"), "shortfall_year") > 0);
+}
+
+TEST_CASE("server/fi_planner/fi_ratio") {
+    const test_server server;
+    CHECK(planner(server, fi_planner_single, "fi_ratio") == doctest::Approx(8.0f));
+}
+
+TEST_CASE("server/fi_planner/pillars") {
+    const test_server server;
+
+    // All the pillars are part of the net worth
+    const auto body = server.get("/api/fi_planner", with(fi_planner_single, "third_pillar_1_1_amount", "200000"));
+    CHECK(body.contains(R"("net_worth": [310000)"));
+}
+
+TEST_CASE("server/fi_planner/age_gap") {
+    const test_server server;
+
+    // The first person is not alive anymore at retirement, the second one dies in 47 years
+    const auto params = with(with(fi_planner_single, "situation", "couple"), "birth_year_1", born(80));
+    const auto years  = planner(server, params, "retirement_year") - current_year();
+    CHECK(years > 6);
+    CHECK(planner(server, params, "retirement_years") == 47 - years);
+}
+
+TEST_CASE("server/fi_planner/extra_income") {
+    const test_server server;
+
+    // An extra income as high as the expenses covers everything, only if both follow inflation
+    const auto params = with(with(fi_planner_single, "nw", "1500000"), "social_amount_1", "0");
+    CHECK(planner(server, params, "success_rate") < 100.0f);
+    CHECK(planner(server, with(params, "extra_amount", "5000"), "success_rate") == 100.0f);
+
+    // In the projection, 13 payments of 1200 are the same as 12 payments of 1300
+    const auto extra   = planner_net_worth(server, with(params, "extra_amount", "1300"));
+    const auto pension = planner_net_worth(server, with(with(params, "social_age", "0"), "social_amount_1", "1200"));
+    REQUIRE(extra.size() == 47);
+    REQUIRE(pension.size() == 47);
+    CHECK(extra.back() == doctest::Approx(pension.back()).epsilon(0.001));
+}
+
+TEST_CASE("server/fi_planner/second_pillar/ages") {
+    const test_server server;
+
+    const int  age    = 30;
+    const auto values = planner_net_worth(server, second_pillar_only(age));
+    REQUIRE(values.size() == 56);
+
+    // Half of the contributions, on the entire income
+    auto contribution = [&](int at) { return values.at(at - age + 1) - values.at(at - age); };
+
+    CHECK(contribution(34) == doctest::Approx(3500).epsilon(0.001));
+    CHECK(contribution(35) == doctest::Approx(5000).epsilon(0.001));
+    CHECK(contribution(44) == doctest::Approx(5000).epsilon(0.001));
+    CHECK(contribution(45) == doctest::Approx(7500).epsilon(0.001));
+    CHECK(contribution(54) == doctest::Approx(7500).epsilon(0.001));
+    CHECK(contribution(55) == doctest::Approx(9000).epsilon(0.001));
+}
+
+TEST_CASE("server/fi_planner/inflation") {
+    const test_server server;
+
+    // 750 per month, for a target of 100'000. This is 134 months without inflation.
+    auto params = with(second_pillar_only(55), "expenses", "4000");
+    params      = with(params, "second_pillar_1_age", "80");
+
+    CHECK(planner(server, params, "fi_number") == doctest::Approx(100000));
+
+    const auto months = 12 * planner(server, params, "years") + planner(server, params, "months");
+    CHECK(months >= 148);
+    CHECK(months <= 152);
+}
+
+TEST_CASE("server/fi_planner/first_year") {
+    const test_server server;
+
+    // The income doubles every year, but the current year is not complete
+    const auto remaining = 13 - static_cast<unsigned>(today().month());
+    const auto values    = planner_net_worth(server, with(second_pillar_only(55), "income_1_rate", "100"));
+    REQUIRE(values.size() > 2);
+
+    CHECK(values[1] - values[0] == doctest::Approx(750.0f * remaining).epsilon(0.001));
+    CHECK(values[2] - values[1] == doctest::Approx(9000.0f * std::pow(2.0f, remaining / 12.0f)).epsilon(0.001));
+}
+
+TEST_CASE("server/fi_planner/never_fi") {
+    const test_server server;
+
+    auto params = with(with(fi_planner_single, "income_1", "0"), "nw", "10000");
+    params      = with(with(params, "second_pillar_1_amount", "0"), "third_pillar_1_1_amount", "0");
+
+    const auto body = server.get("/api/fi_planner", params);
+    check_response(body, false);
+    CHECK(body.contains(R"("fi_reached": false)"));
+    CHECK(field(body, "success_rate") == "0.00");
+}
+
+TEST_CASE("server/fi_planner/no_expenses") {
+    const test_server server;
+    check_response(server.get("/api/fi_planner", with(fi_planner_single, "expenses", "")), true);
 }

@@ -332,6 +332,14 @@ bool withdraw(const swr::scenario& scenario, swr::context& context, std::array<f
             }
         }
 
+        // Same for the indexed pensions
+        for (const auto& pension : scenario.pensions) {
+            const auto year = (context.months - 1) / 12; // The months start at 1
+            if (year >= pension.start && year < pension.end) {
+                withdrawal_amount -= context.price_index * pension.amount / (12.0f / periods);
+            }
+        }
+
         // Extra income (without delay) means we have less to withdraw
         if (scenario.extra_income) {
             withdrawal_amount -= scenario.extra_income_coverage * (scenario.initial_value * (scenario.wr / 100.0f) / (12.0f / periods));
@@ -1319,7 +1327,7 @@ std::ostream& swr::operator<<(std::ostream& out, const scenario& scenario) {
         << " withdraw={" << scenario.withdraw_frequency << "," << scenario.wmethod << "," << scenario.wselection << "," << scenario.minimum << "}"
         << " fees=" << scenario.fees << " soc_sec={" << scenario.social_security << "," << scenario.social_delay << "," << scenario.social_coverage << ','
         << scenario.social_amount << "}"
-        << " extra_income={" << scenario.extra_income << "," << scenario.extra_income_amount << "}"
+        << " pensions=" << scenario.pensions.size() << " extra_income={" << scenario.extra_income << "," << scenario.extra_income_amount << "}"
         << " gp={" << scenario.glidepath << "," << scenario.gp_pass << " " << scenario.gp_goal << "}"
         << " fin={" << scenario.final_inflation << "," << scenario.final_threshold << "}"
         << " cash={" << scenario.cash_simple << "," << scenario.initial_cash << "}"

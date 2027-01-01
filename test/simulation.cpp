@@ -485,6 +485,37 @@ TEST_CASE("simulation/social_security/delay") {
     CHECK(first_terminal_value(scenario) == approx(1000 - 23 * 40.0 / 12.0));
 }
 
+TEST_CASE("simulation/pensions") {
+    // 40 of withdrawals per year, the pension is received during the third and fourth years
+    auto scenario     = single();
+    scenario.pensions = {{2, 4, 12.0f}};
+
+    const auto res = swr::simulation(scenario);
+    REQUIRE_MESSAGE(!res.error, res.message);
+    REQUIRE(res.spending.at(0).size() == 5);
+    CHECK(res.spending[0][0] == approx(40.0f));
+    CHECK(res.spending[0][1] == approx(40.0f));
+    CHECK(res.spending[0][2] == approx(28.0f));
+    CHECK(res.spending[0][3] == approx(28.0f));
+    CHECK(res.spending[0][4] == approx(40.0f));
+
+    // During the entire simulation
+    scenario.pensions = {{0, 5, 12.0f}};
+    CHECK(first_terminal_value(scenario) == approx(860.0f));
+
+    // They are cumulative
+    scenario.pensions = {{0, 5, 12.0f}, {2, 4, 12.0f}};
+    CHECK(first_terminal_value(scenario) == approx(884.0f));
+}
+
+TEST_CASE("simulation/pensions/inflation") {
+    // The pension covers all the withdrawals, this is only possible if both follow inflation
+    auto scenario           = single();
+    scenario.inflation_data = constant(1.01f);
+    scenario.pensions       = {{0, 5, 40.0f}};
+    CHECK(first_terminal_value(scenario) == approx(1000.0f));
+}
+
 TEST_CASE("simulation/extra_income") {
     for (const size_t frequency : {1, 12}) {
         CAPTURE(frequency);
