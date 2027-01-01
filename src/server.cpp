@@ -898,6 +898,11 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
     // Net worth at the time of retirement, in today's money
     float retirement_nw = current_nw;
 
+    // First year during which the liquid net worth is empty while the pillars are still blocked
+    unsigned shortfall_year = 0;
+
+    const float fi_ratio = 100.0f * current_nw / fi_number;
+
     const float social_yearly_2 = 13.0f * social_amount_2;
 
     float contribution_3a = 7258;
@@ -1026,6 +1031,10 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
             update_third_eom(year, month, fi, third_pillar_2_1_amount, third_pillar_2_1_year, income_2);
 
             current_nw = liquid + illiquid;
+
+            if (fi && !shortfall_year && liquid < 0.0f && illiquid > 0.0f) {
+                shortfall_year = year;
+            }
         }
 
         const float year_fraction = year == start_year ? first_year_fraction : 1.0f;
@@ -1050,6 +1059,16 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
 
     // It is possible to never reach FI
     const bool fi_reached = fi && retirement_years > 0;
+
+    // These are not errors, the projection is still valid
+    if (!fi_reached) {
+        message = "You will not reach Financial Independence within your life expectancy.";
+    } else if (shortfall_year) {
+        message = std::format(
+                "Your liquid net worth would be empty in {}, before you can withdraw all your pillars. "
+                "The chance of success does not take this into account.",
+                shortfall_year);
+    }
 
     // Run the scenario through historical data to assess success rate
 
@@ -1119,6 +1138,9 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
        << "  \"error\": " << (error ? "true" : "false") << ",\n"
        << "  \"separated\": true,\n"
        << "  \"fi\": " << (fi_already ? "true" : "false") << ",\n"
+       << "  \"fi_reached\": " << (fi_reached ? "true" : "false") << ",\n"
+       << "  \"fi_ratio\": " << fi_ratio << ",\n"
+       << "  \"shortfall_year\": " << shortfall_year << ",\n"
        << "  \"fi_number\": " << std::setprecision(2) << std::fixed << fi_number << ",\n"
        << "  \"years\": " << months / 12 << ",\n"
        << "  \"months\": " << months % 12 << ",\n"

@@ -534,6 +534,18 @@ TEST_CASE("server/fi_planner/success_rate/couple") {
     CHECK(planner(server, with(couple, "social_amount_2", "2000"), "success_rate") > planner(server, with(couple, "social_amount_2", "0"), "success_rate"));
 }
 
+TEST_CASE("server/fi_planner/shortfall") {
+    const test_server server;
+
+    CHECK(planner(server, fi_planner_single, "shortfall_year") == 0);
+    CHECK(planner(server, with(fi_planner_single, "second_pillar_1_amount", "1000000"), "shortfall_year") > 0);
+}
+
+TEST_CASE("server/fi_planner/fi_ratio") {
+    const test_server server;
+    CHECK(planner(server, fi_planner_single, "fi_ratio") == doctest::Approx(8.0f));
+}
+
 TEST_CASE("server/fi_planner/pillars") {
     const test_server server;
 
@@ -610,6 +622,18 @@ TEST_CASE("server/fi_planner/first_year") {
 
     CHECK(values[1] - values[0] == doctest::Approx(750.0f * remaining).epsilon(0.001));
     CHECK(values[2] - values[1] == doctest::Approx(9000.0f * std::pow(2.0f, remaining / 12.0f)).epsilon(0.001));
+}
+
+TEST_CASE("server/fi_planner/never_fi") {
+    const test_server server;
+
+    auto params = with(with(fi_planner_single, "income_1", "0"), "nw", "10000");
+    params      = with(with(params, "second_pillar_1_amount", "0"), "third_pillar_1_1_amount", "0");
+
+    const auto body = server.get("/api/fi_planner", params);
+    check_response(body, false);
+    CHECK(body.contains(R"("fi_reached": false)"));
+    CHECK(field(body, "success_rate") == "0.00");
 }
 
 TEST_CASE("server/fi_planner/no_expenses") {
