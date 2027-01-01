@@ -5,6 +5,9 @@
 //  http://opensource.org/licenses/MIT)
 //=======================================================================
 
+#include <chrono>
+#include <cmath>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -430,4 +433,114 @@ TEST_CASE("server/fi_planner/json") {
     check_response(server.get("/api/fi_planner", with(fi_planner_params, "situation", "single")), false);
     check_response(server.get("/api/fi_planner", {}), true);
     check_response(server.get("/api/fi_planner", with(fi_planner_params, "situation", "\"invalid\"")), true);
+}
+
+namespace {
+
+std::chrono::year_month_day today() {
+    return std::chrono::floor<std::chrono::days>(std::chrono::system_clock::now());
+}
+
+int current_year() {
+    return static_cast<int>(today().year());
+}
+
+// The planner starts from the current date, so the tests use ages instead of fixed birth years
+std::string born(int age) {
+    return std::to_string(current_year() - age);
+}
+
+// The default values of the FI planner, for a person of 39 years
+const httplib::Params fi_planner_single{{"situation", "single"},
+                                        {"birth_year_1", born(39)},
+                                        {"birth_year_2", born(39)},
+                                        {"life_expectancy", "86"},
+                                        {"expenses", "60000"},
+                                        {"income_1", "50000"},
+                                        {"income_1_rate", "1"},
+                                        {"income_2", "50000"},
+                                        {"income_2_rate", "1"},
+                                        {"wr", "4"},
+                                        {"sr", "40"},
+                                        {"nw", "100000"},
+                                        {"portfolio", "us_stocks:100;"},
+                                        {"social_age", "65"},
+                                        {"social_amount_1", "1260"},
+                                        {"social_amount_2", "1260"},
+                                        {"extra_amount", "0"},
+                                        {"returns", "50"},
+                                        {"second_pillar_1_amount", "10000"},
+                                        {"second_pillar_1_age", "65"},
+                                        {"second_pillar_1_rate", "1.25"},
+                                        {"second_pillar_2_amount", "10000"},
+                                        {"second_pillar_2_age", "65"},
+                                        {"second_pillar_2_rate", "1.25"},
+                                        {"third_pillar_1_1_amount", "10000"},
+                                        {"third_pillar_1_1_age", "65"},
+                                        {"third_pillar_2_1_amount", "10000"},
+                                        {"third_pillar_2_1_age", "65"}};
+
+float planner(const test_server& server, const httplib::Params& params, const std::string& name) {
+    const auto body = server.get("/api/fi_planner", params);
+    check_response(body, false);
+    return std::stof(field(body, name));
+}
+
+// The net worth at the start of each year
+std::vector<float> planner_net_worth(const test_server& server, const httplib::Params& params) {
+    const auto body = server.get("/api/fi_planner", params);
+    check_response(body, false);
+
+    const std::string key   = "\"net_worth\": [";
+    const auto        start = body.find(key);
+    REQUIRE(start != std::string::npos);
+
+    std::stringstream  stream(body.substr(start + key.size()));
+    std::vector<float> values;
+    for (float value = 0.0f; stream >> value; stream.ignore()) {
+        values.push_back(value);
+    }
+    return values;
+}
+
+// The net worth is only a second pillar without interest, so it only changes with its contributions
+httplib::Params second_pillar_only(int age) {
+    auto params = fi_planner_single;
+    for (const auto* name : {"nw", "sr", "third_pillar_1_1_amount", "second_pillar_1_rate", "income_1_rate"}) {
+        params = with(params, name, "0");
+    }
+
+    params = with(params, "birth_year_1", born(age));
+    params = with(params, "income_1", "100000");
+    params = with(params, "second_pillar_1_amount", "1");
+    return with(params, "expenses", "1000000");
+}
+
+} // namespace
+
+TEST_CASE("server/fi_planner/pillars") {
+    const test_server server;
+
+    // All the pillars are part of the net worth
+    const auto body = server.get("/api/fi_planner", with(fi_planner_single, "third_pillar_1_1_amount", "200000"));
+    CHECK(body.contains(R"("net_worth": [310000)"));
+}
+
+TEST_CASE("server/fi_planner/inflation") {
+    const test_server server;
+
+    // 750 per month, for a target of 100'000. This is 134 months without inflation.
+    auto params = with(second_pillar_only(55), "expenses", "4000");
+    params      = with(params, "second_pillar_1_age", "80");
+
+    CHECK(planner(server, params, "fi_number") == doctest::Approx(100000));
+
+    const auto months = 12 * planner(server, params, "years") + planner(server, params, "months");
+    CHECK(months >= 148);
+    CHECK(months <= 152);
+}
+
+TEST_CASE("server/fi_planner/no_expenses") {
+    const test_server server;
+    check_response(server.get("/api/fi_planner", with(fi_planner_single, "expenses", "")), true);
 }

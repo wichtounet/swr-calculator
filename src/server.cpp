@@ -756,7 +756,8 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
     const std::chrono::time_point     now{std::chrono::system_clock::now()};
     const std::chrono::year_month_day ymd{std::chrono::floor<std::chrono::days>(now)};
 
-    const unsigned start_year = static_cast<unsigned>(static_cast<int>(ymd.year()));
+    const unsigned start_year  = static_cast<unsigned>(static_cast<int>(ymd.year()));
+    const size_t   start_month = static_cast<unsigned>(ymd.month()) - 1; // The months before are already in the past
 
     // Prepare the outputs
     bool        error = false;
@@ -768,7 +769,7 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
     const float    wr                 = params.number("wr", 0.01, 100);
     const unsigned life_expectancy    = params.integer("life_expectancy", 1, 150);
     const float    sr                 = params.number("sr", -100, 100);
-    const float    expenses           = params.number("expenses", 0, max_amount);
+    const float    expenses           = params.number("expenses", 1, max_amount);
     const float    fi_net_worth       = params.number("nw", -max_amount, max_amount);
     const auto     portfolio_str      = req.get_param_value("portfolio");
     const auto     portfolio          = parse_valid_portfolio(portfolio_str);
@@ -865,7 +866,11 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
     const float monthly_returns     = std::powf(1.0f + returns / 100.0f, 1.0f / 12.0f) - 1.0f; // Geometric computation of the monthly returns
     const float monthly_returns_mut = 1.0f + monthly_returns;
 
+    // In today's money. The projection is nominal, so the target must grow with the expenses.
     const float fi_number = expenses * (100.0f / wr);
+
+    // Expected AHV: 13 monthly payments per year since 2026
+    const float social_yearly_1 = 13.0f * social_amount_1;
 
     // Estimate of the number of months until retirement
     size_t months = 0;
@@ -882,7 +887,7 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
     }
 
     float liquid   = fi_net_worth;
-    float illiquid = second_pillar_1_amount + second_pillar_2_amount;
+    float illiquid = second_pillar_1_amount + second_pillar_2_amount + third_pillar_1_1_amount + third_pillar_2_1_amount;
 
     float current_nw                = illiquid + liquid;
     float current_withdrawal_amount = expenses;
@@ -890,7 +895,12 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
     const bool fi_already = current_nw >= fi_number;
     bool       fi         = fi_already;
 
+    const float social_yearly_2 = 13.0f * social_amount_2;
+
     float contribution_3a = 7258;
+
+    // The first year is only simulated from the current month
+    const float first_year_fraction = (12 - start_month) / 12.0f;
 
     auto update_second_eom = [&](size_t year, size_t month, bool fi, float& amount, float rate, unsigned withdraw_year, unsigned income, size_t age) {
         if (amount) {
@@ -906,18 +916,18 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
                 } else {
                     // Traditionally, second pillars only get interest once a year
                     if (year != start_year && month == 1) {
-                        amount *= (100.0f + rate) / 100.0f;
+                        amount *= 1.0f + (rate / 100.0f) * (year == start_year + 1 ? first_year_fraction : 1.0f);
                     }
 
                     // Monthly contribution based on income
 
                     const size_t current_age = age + year - start_year;
 
-                    if (current_age < 34) {
+                    if (current_age < 35) {
                         amount += (income / 24.0f) * 0.07f;
-                    } else if (current_age < 44) {
+                    } else if (current_age < 45) {
                         amount += (income / 24.0f) * 0.10f;
-                    } else if (current_age < 54) {
+                    } else if (current_age < 55) {
                         amount += (income / 24.0f) * 0.15f;
                     } else {
                         amount += (income / 24.0f) * 0.18f;
@@ -964,15 +974,18 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
 
         // Compute the liquid net worth
 
-        for (size_t month = 0; month < 12; ++month) {
-            if (!fi && current_nw < fi_number) {
-                if (income_1 > contribution_3a) {
+        for (size_t month = year == start_year ? start_month : 0; month < 12; ++month) {
+            const float inflation = current_withdrawal_amount / expenses;
+
+            if (!fi && current_nw < fi_number * inflation) {
+                // Without a 3a, there is no contribution to remove from the income
+                if (third_pillar_1_1_amount > 0.0f && income_1 > contribution_3a) {
                     liquid += ((income_1 - contribution_3a) * (sr / 100.0f)) / 12.0f;
                 } else {
                     liquid += (income_1 * (sr / 100.0f)) / 12.0f;
                 }
 
-                if (income_2 > contribution_3a) {
+                if (third_pillar_2_1_amount > 0.0f && income_2 > contribution_3a) {
                     liquid += ((income_2 - contribution_3a) * (sr / 100.0f)) / 12.0f;
                 } else {
                     liquid += (income_2 * (sr / 100.0f)) / 12.0f;
@@ -986,13 +999,13 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
 
                 auto withdrawal = current_withdrawal_amount / 12.0f;
                 if (year >= social_year_1 && year <= death_year_1) {
-                    withdrawal -= social_amount_1;
+                    withdrawal -= inflation * social_yearly_1 / 12.0f;
                 }
                 if (year >= social_year_2 && year <= death_year_2) {
-                    withdrawal -= social_amount_2;
+                    withdrawal -= inflation * social_yearly_2 / 12.0f;
                 }
 
-                withdrawal -= extra_amount;
+                withdrawal -= inflation * extra_amount;
 
                 liquid -= withdrawal;
             }
@@ -1008,18 +1021,20 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
             current_nw = liquid + illiquid;
         }
 
-        current_withdrawal_amount *= 1.01; // Adjust for inflation
+        const float year_fraction = year == start_year ? first_year_fraction : 1.0f;
+
+        current_withdrawal_amount *= std::powf(1.01f, year_fraction); // Adjust for inflation
 
         // Grow the income
-        income_1 *= 1.0f + income_1_rate / 100.0f;
-        income_2 *= 1.0f + income_2_rate / 100.0f;
+        income_1 *= std::powf(1.0f + income_1_rate / 100.0f, year_fraction);
+        income_2 *= std::powf(1.0f + income_2_rate / 100.0f, year_fraction);
 
         if (year > start_year && year % 2 == 1) {
             contribution_3a += 120;
         }
     }
 
-    const unsigned retirement_year  = start_year + months / 12;
+    const unsigned retirement_year  = start_year + (start_month + months) / 12;
     const unsigned retirement_age_1 = retirement_year - birth_year_1;
     unsigned       retirement_years = life_expectancy - retirement_age_1;
 
