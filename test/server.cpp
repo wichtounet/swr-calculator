@@ -964,6 +964,100 @@ TEST_CASE("server/fi_planner/alternatives") {
     CHECK(field(alternative(with(fi_planner_single, "expenses", "4000"), "less_expenses"), "expenses") == "4000.00");
 }
 
+TEST_CASE("server/fi_planner/target_success") {
+    const test_server server;
+
+    auto target = [&](const httplib::Params& params) {
+        const auto body = server.get("/api/fi_planner", params);
+        check_response(body, false);
+        const auto start = body.find(R"("target_success": {)");
+        REQUIRE(start != std::string::npos);
+        return body.substr(start + 18);
+    };
+
+    auto value = [&](const std::string& result, const std::string& name) { return std::stof(field(result, name)); };
+
+    // The default
+    CHECK(target(fi_planner_single) == target(with(fi_planner_single, "target_success", "95")));
+
+    float previous_months = 0.0f;
+    float previous_wr     = 100.0f;
+
+    for (const auto* success : {"80", "90", "95", "99"}) {
+        CAPTURE(success);
+
+        const auto result = target(with(fi_planner_single, "target_success", success));
+        CHECK(field(result, "reached") == "true");
+        CHECK(value(result, "target") == std::stof(success));
+        CHECK(value(result, "success_rate") >= std::stof(success));
+
+        // It takes longer to be safer
+        CHECK(value(result, "total_months") > previous_months);
+        CHECK(value(result, "wr") < previous_wr);
+        previous_months = value(result, "total_months");
+        previous_wr     = value(result, "wr");
+
+        // The withdrawal rate must give the same retirement, except for the rounding
+        const auto same = with(fi_planner_single, "wr", field(result, "wr"));
+        CHECK(planner(server, same, "retirement_age_1") == doctest::Approx(value(result, "retirement_age_1")).epsilon(0.02));
+        CHECK(std::abs(12 * planner(server, same, "years") + planner(server, same, "months") - value(result, "total_months")) <= 1.0f);
+        CHECK(std::abs(planner(server, same, "success_rate") - value(result, "success_rate")) < 5.0f);
+    }
+
+    // It is already possible
+    const auto now = target(with(fi_planner_single, "nw", "3000000"));
+    CHECK(field(now, "reached") == "true");
+    CHECK(value(now, "total_months") == 0.0f);
+    CHECK(value(now, "retirement_year") == current_year());
+
+    // It does not depend on the withdrawal rate
+    CHECK(target(with(fi_planner_single, "wr", "0.1")) == target(fi_planner_single));
+
+    // It is not possible, even at the end
+    auto params = with(with(fi_planner_single, "income_1", "0"), "nw", "-500000");
+    params      = with(with(params, "second_pillar_1_amount", "0"), "third_pillar_1_1_amount", "0");
+    CHECK(field(target(params), "reached") == "false");
+    CHECK(value(target(params), "success_rate") < 95.0f);
+
+    for (const auto* invalid : {"", "0", "100.1", "-5", "nan", "a"}) {
+        CAPTURE(invalid);
+        check_response(server.get("/api/fi_planner", with(fi_planner_single, "target_success", invalid)), true);
+    }
+}
+
+TEST_CASE("server/fi_planner/locked_pillars") {
+    const test_server server;
+
+    // Most of the money is in the second pillar
+    const auto accessible = with(with(fi_planner_single, "second_pillar_1_amount", "1400000"), "second_pillar_1_age", "0");
+    const auto locked     = with(accessible, "second_pillar_1_age", "65");
+
+    CHECK(planner(server, accessible, "shortfall_year") == 0);
+    CHECK(planner(server, locked, "shortfall_year") > 0);
+    CHECK(planner(server, accessible, "success_rate") > 50.0f);
+    CHECK(planner(server, locked, "success_rate") == 0.0f);
+
+    // The rest is enough to wait for the pillar
+    const auto soon = with(with(locked, "birth_year_1", born(60)), "nw", "600000");
+    CHECK(planner(server, soon, "shortfall_year") == 0);
+    CHECK(planner(server, soon, "success_rate") > 95.0f);
+
+    // A pillar that is already accessible is not locked, even without any other money
+    auto params = with(with(fi_planner_single, "birth_year_1", born(66)), "nw", "0");
+    params      = with(with(params, "second_pillar_1_amount", "3000000"), "third_pillar_1_1_amount", "0");
+    CHECK(planner(server, params, "success_rate") == 100.0f);
+}
+
+TEST_CASE("server/fi_planner/portfolios") {
+    const test_server server;
+
+    // Some of them do not have data for the entire period
+    for (const auto* portfolio : {"ch_stocks:100;", "ch_bonds:50;us_stocks:50;", "ch_stocks:60;gold:40;", "commodities:50;us_stocks:50;"}) {
+        CAPTURE(portfolio);
+        CHECK(planner(server, with(fi_planner_single, "portfolio", portfolio), "success_rate") > 50.0f);
+    }
+}
+
 TEST_CASE("server/fi_planner/never_fi") {
     const test_server server;
 
