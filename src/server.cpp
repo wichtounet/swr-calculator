@@ -1130,10 +1130,19 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
         return;
     }
 
-    const float factor              = 75.0f;
-    const float returns             = factor * swr::percentile(cagr_returns, returns_percentile);
-    const float monthly_returns     = std::powf(1.0f + returns / 100.0f, 1.0f / 12.0f) - 1.0f; // Geometric computation of the monthly returns
-    const float monthly_returns_mut = 1.0f + monthly_returns;
+    auto to_returns = [&](float percentile) {
+        constexpr float factor = 75.0f;
+        return factor * swr::percentile(cagr_returns, percentile);
+    };
+
+    // Geometric computation of the monthly returns
+    auto to_monthly_returns_mut = [](float yearly_returns) {
+        const float monthly_returns = std::powf(1.0f + yearly_returns / 100.0f, 1.0f / 12.0f) - 1.0f;
+        return 1.0f + monthly_returns;
+    };
+
+    const float returns             = to_returns(returns_percentile);
+    const float monthly_returns_mut = to_monthly_returns_mut(returns);
 
     // When single, we need to zero out some values
     if (situation == "single") {
@@ -1192,6 +1201,20 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
 
     const auto more_savings_projection  = project_fi(more_savings);
     const auto less_expenses_projection = project_fi(less_expenses);
+
+    // The result depends a lot on the returns, so also compute a range
+
+    const float pessimistic_returns = to_returns(30);
+    const float optimistic_returns  = to_returns(70);
+
+    auto pessimistic                = inputs;
+    pessimistic.monthly_returns_mut = to_monthly_returns_mut(pessimistic_returns);
+
+    auto optimistic                = inputs;
+    optimistic.monthly_returns_mut = to_monthly_returns_mut(optimistic_returns);
+
+    const auto pessimistic_projection = project_fi(pessimistic);
+    const auto optimistic_projection  = project_fi(optimistic);
 
     // These are not errors, the projection is still valid
     if (!projection.fi_reached) {
@@ -1287,7 +1310,9 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
        << "  \"liquidity\": " << vector_to_json(projection.liquidity) << ",\n"
        << "  \"net_worth\": " << vector_to_json(projection.net_worth) << ",\n"
        << "  \"more_savings\": { \"sr\": " << more_savings.sr << ", " << alternative_to_json(more_savings_projection) << " },\n"
-       << "  \"less_expenses\": { \"expenses\": " << less_expenses.expenses << ", " << alternative_to_json(less_expenses_projection) << " }\n"
+       << "  \"less_expenses\": { \"expenses\": " << less_expenses.expenses << ", " << alternative_to_json(less_expenses_projection) << " },\n"
+       << "  \"pessimistic\": { \"returns\": " << pessimistic_returns << ", " << alternative_to_json(pessimistic_projection) << " },\n"
+       << "  \"optimistic\": { \"returns\": " << optimistic_returns << ", " << alternative_to_json(optimistic_projection) << " }\n"
        << "}}";
 
     res.set_content(ss.str(), "text/json");
