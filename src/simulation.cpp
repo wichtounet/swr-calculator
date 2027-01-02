@@ -429,6 +429,7 @@ void swr_simulation_period(swr::results&              res,
     data_vector_array<N> exchanges;
 
     res.spending_nominal.values.emplace_back();
+    res.spending_real.values.emplace_back();
     res.spending_rel.values.emplace_back();
 
     swr::context context;
@@ -539,6 +540,7 @@ void swr_simulation_period(swr::results&              res,
             if (!scenario.light_mode) {
                 const bool new_year = (context.months - 1) % 12 == 0;
                 res.spending_nominal.record(context.last_withdrawal_amount, new_year);
+                res.spending_real.record(context.last_withdrawal_amount / context.price_index, new_year);
                 res.spending_rel.record(context.last_withdrawal_amount / value_before_withdrawal, new_year);
             }
         }
@@ -597,6 +599,7 @@ void swr_simulation_period(swr::results&              res,
 
         if (failure) {
             res.spending_nominal.values.pop_back();
+            res.spending_real.values.pop_back();
             res.spending_rel.values.pop_back();
         }
     }
@@ -829,6 +832,7 @@ swr::results swr_simulation_inside(swr::results& res, swr::scenario& scenario, s
     res.tv_real.compute();
 
     res.spending_nominal.compute(scenario.years);
+    res.spending_real.compute(scenario.years);
     res.spending_rel.compute(scenario.years);
 
     simulations += res.tv.values.size();

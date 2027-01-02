@@ -268,6 +268,7 @@ struct results {
     float success_rate = 0.0f;
 
     spending_stats spending_nominal;
+    spending_stats spending_real;
     spending_stats spending_rel;
 
     size_t worst_duration       = 0;
