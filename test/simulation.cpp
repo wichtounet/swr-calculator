@@ -679,6 +679,31 @@ TEST_CASE("simulation/period") {
     }
 }
 
+TEST_CASE("simulation/assets") {
+    // From one to eight assets with the same allocation, without any withdrawal
+    for (size_t n = 1; n <= 8; ++n) {
+        CAPTURE(n);
+
+        std::string        portfolio;
+        std::vector<float> returns;
+        double             expected = 0.0;
+
+        for (size_t i = 0; i < n; ++i) {
+            portfolio += std::string(1, 'a' + i) + ":" + std::to_string(100.0 / n) + ";";
+            returns.push_back(1.0f + 0.002f * i);
+            expected += 1000.0 / n * std::pow(1.0 + 0.002 * i, 60);
+        }
+
+        auto scenario = make_scenario(portfolio, returns);
+        scenario.wr   = 0.0f;
+        CHECK(first_terminal_value(scenario) == approx(expected));
+
+        // The withdrawals use all the assets
+        auto constant_scenario = make_scenario(portfolio, std::vector<float>(n, 1.0f));
+        CHECK(first_terminal_value(constant_scenario) == approx(800));
+    }
+}
+
 TEST_CASE("simulation/invalid/assets") {
     CHECK(error_message(make_scenario("", {})).contains("number of assets"));
     CHECK(error_message(make_scenario("a:1;b:1;c:1;d:1;e:1;f:1;g:1;h:1;i:1;", std::vector<float>(9, 1.0f))).contains("number of assets"));
