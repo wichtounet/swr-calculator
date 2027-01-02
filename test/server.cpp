@@ -655,6 +655,43 @@ TEST_CASE("server/fi_planner/first_year") {
     CHECK(values[2] - values[1] == doctest::Approx(9000.0f * std::pow(2.0f, remaining / 12.0f)).epsilon(0.001));
 }
 
+TEST_CASE("server/fi_planner/alternatives") {
+    const test_server server;
+
+    auto alternative = [&](const httplib::Params& params, const std::string& name) {
+        const auto body = server.get("/api/fi_planner", params);
+        check_response(body, false);
+        const auto start = body.find("\"" + name + "\": {");
+        REQUIRE(start != std::string::npos);
+        return body.substr(start + name.size() + 4);
+    };
+
+    auto total_months = [&](const httplib::Params& params) {
+        return 12 * planner(server, params, "years") + planner(server, params, "months");
+    };
+
+    // The alternatives must be the same as complete requests with these values
+    for (const auto* situation : {"single", "couple"}) {
+        CAPTURE(situation);
+
+        const auto params  = with(fi_planner_single, "situation", situation);
+        const auto savings = alternative(params, "more_savings");
+        const auto less    = alternative(params, "less_expenses");
+
+        CHECK(field(savings, "sr") == "45.00");
+        CHECK(field(less, "expenses") == "55000.00");
+
+        CHECK(std::stof(field(savings, "total_months")) == total_months(with(params, "sr", "45")));
+        CHECK(std::stof(field(less, "total_months")) == total_months(with(params, "expenses", "55000")));
+        CHECK(std::stof(field(savings, "total_months")) < total_months(params));
+        CHECK(std::stof(field(less, "total_months")) < total_months(params));
+    }
+
+    // The values stay valid
+    CHECK(field(alternative(with(fi_planner_single, "sr", "98"), "more_savings"), "sr") == "100.00");
+    CHECK(field(alternative(with(fi_planner_single, "expenses", "4000"), "less_expenses"), "expenses") == "4000.00");
+}
+
 TEST_CASE("server/fi_planner/never_fi") {
     const test_server server;
 

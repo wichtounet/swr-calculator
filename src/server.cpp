@@ -707,6 +707,260 @@ std::string vector_to_json(const std::vector<float>& values) {
     return ss.str();
 }
 
+// The inputs of the projection of the FI planner. The amounts are changed during the projection.
+struct planner_inputs {
+    size_t   start_year;
+    size_t   start_month;
+    bool     couple;
+    unsigned life_expectancy;
+
+    float wr;
+    float sr;
+    float expenses;
+    float fi_net_worth;
+    float extra_amount;
+    float monthly_returns_mut;
+
+    unsigned birth_year_1;
+    unsigned birth_year_2;
+    unsigned age_1;
+    unsigned age_2;
+    unsigned death_year_1;
+    unsigned death_year_2;
+
+    float income_1;
+    float income_2;
+    float income_1_rate;
+    float income_2_rate;
+
+    float    social_yearly_1;
+    float    social_yearly_2;
+    unsigned social_year_1;
+    unsigned social_year_2;
+
+    float    second_pillar_1_amount;
+    float    second_pillar_2_amount;
+    float    second_pillar_1_rate;
+    float    second_pillar_2_rate;
+    unsigned second_pillar_1_year;
+    unsigned second_pillar_2_year;
+
+    float    third_pillar_1_1_amount;
+    float    third_pillar_2_1_amount;
+    unsigned third_pillar_1_1_year;
+    unsigned third_pillar_2_1_year;
+};
+
+struct planner_projection {
+    float    fi_number        = 0.0f;
+    float    fi_ratio         = 0.0f;
+    float    retirement_nw    = 0.0f;
+    bool     fi_already       = false;
+    bool     fi_reached       = false;
+    size_t   months           = 0;
+    unsigned retirement_year  = 0;
+    unsigned retirement_age_1 = 0;
+    unsigned retirement_age_2 = 0;
+    unsigned retirement_years = 0;
+    unsigned shortfall_year   = 0;
+
+    std::vector<float> liquidity;
+    std::vector<float> net_worth;
+};
+
+// Project the net worth, month by month, until the last death
+planner_projection project_fi(planner_inputs in) {
+    planner_projection out;
+
+    // In today's money. The projection is nominal, so the target must grow with the expenses.
+    out.fi_number = in.expenses * (100.0f / in.wr);
+
+    // Estimate of the number of months until retirement
+    out.months = 0;
+
+    float liquid   = in.fi_net_worth;
+    float illiquid = in.second_pillar_1_amount + in.second_pillar_2_amount + in.third_pillar_1_1_amount + in.third_pillar_2_1_amount;
+
+    float current_nw                = illiquid + liquid;
+    float current_withdrawal_amount = in.expenses;
+
+    out.fi_already = current_nw >= out.fi_number;
+    bool fi        = out.fi_already;
+
+    // Net worth at the time of retirement, in today's money
+    out.retirement_nw = current_nw;
+
+    // First year during which the liquid net worth is empty while the pillars are still blocked
+    out.shortfall_year = 0;
+
+    out.fi_ratio = 100.0f * current_nw / out.fi_number;
+
+    // Maximum for 2027
+    float contribution_3a = 7373;
+
+    // The first year is only simulated from the current month
+    const float first_year_fraction = (12 - in.start_month) / 12.0f;
+
+    // The 3a is the first part of the savings, up to the maximum. There are no contributions without a 3a.
+    auto third_contribution = [&](size_t year, float amount, unsigned withdraw_year, float income) {
+        if (amount <= 0.0f || year >= withdraw_year) {
+            return 0.0f;
+        }
+
+        // TODO Handle multiple 3a
+        return std::clamp(income * (in.sr / 100.0f), 0.0f, contribution_3a);
+    };
+
+    auto update_second_eom = [&](size_t year, size_t month, bool fi, float& amount, float rate, unsigned withdraw_year, unsigned income, size_t age) {
+        if (amount) {
+            if (year >= withdraw_year) {
+                // Transfer second pillar to liquid net worth
+                liquid += amount;
+                amount = 0;
+            } else {
+                if (fi) {
+                    // Once we reach FI, the second pillar is transferred to a vested benefits account
+                    // So it grows normally but is still illiquid
+                    amount *= in.monthly_returns_mut;
+                } else {
+                    // Traditionally, second pillars only get interest once a year
+                    if (year != in.start_year && month == 1) {
+                        amount *= 1.0f + (rate / 100.0f) * (year == in.start_year + 1 ? first_year_fraction : 1.0f);
+                    }
+
+                    // Monthly contribution based on income
+
+                    const size_t current_age = age + year - in.start_year;
+
+                    if (current_age < 35) {
+                        amount += (income / 24.0f) * 0.07f;
+                    } else if (current_age < 45) {
+                        amount += (income / 24.0f) * 0.10f;
+                    } else if (current_age < 55) {
+                        amount += (income / 24.0f) * 0.15f;
+                    } else {
+                        amount += (income / 24.0f) * 0.18f;
+                    }
+                }
+
+                illiquid += amount;
+            }
+        }
+    };
+
+    auto update_third_eom = [&](size_t year, bool fi, float& amount, unsigned withdraw_year, float income) {
+        if (amount) {
+            if (year >= withdraw_year) {
+                // Transfer third pillar to liquid net worth
+                liquid += amount;
+                amount = 0;
+            } else {
+                if (!fi) {
+                    amount += third_contribution(year, amount, withdraw_year, income) / 12.0f;
+                }
+
+                // We assume that the 3a is invested the same as the portfolio
+                amount *= in.monthly_returns_mut;
+
+                illiquid += amount;
+            }
+        }
+    };
+
+    size_t end_year = in.start_year + (in.life_expectancy - in.age_1);
+
+    if (in.couple) {
+        end_year = in.start_year + (in.life_expectancy - std::min(in.age_1, in.age_2));
+    }
+
+    for (size_t year = in.start_year; year < end_year; ++year) {
+        out.liquidity.emplace_back(liquid);
+        out.net_worth.emplace_back(current_nw);
+
+        // Compute the liquid net worth
+
+        for (size_t month = year == in.start_year ? in.start_month : 0; month < 12; ++month) {
+            const float inflation = current_withdrawal_amount / in.expenses;
+
+            if (!fi && current_nw < out.fi_number * inflation) {
+                // The savings that do not go to the 3a are invested in the portfolio
+                liquid += (in.income_1 * (in.sr / 100.0f) - third_contribution(year, in.third_pillar_1_1_amount, in.third_pillar_1_1_year, in.income_1)) / 12.0f;
+                liquid += (in.income_2 * (in.sr / 100.0f) - third_contribution(year, in.third_pillar_2_1_amount, in.third_pillar_2_1_year, in.income_2)) / 12.0f;
+
+                ++out.months; // One more month to reach FI
+            } else {
+                if (!fi) {
+                    out.retirement_nw = current_nw / inflation;
+                }
+
+                fi = true;
+
+                // There are two cases based on social security
+
+                auto withdrawal = current_withdrawal_amount / 12.0f;
+                if (year >= in.social_year_1 && year <= in.death_year_1) {
+                    withdrawal -= inflation * in.social_yearly_1 / 12.0f;
+                }
+                if (year >= in.social_year_2 && year <= in.death_year_2) {
+                    withdrawal -= inflation * in.social_yearly_2 / 12.0f;
+                }
+
+                withdrawal -= inflation * in.extra_amount;
+
+                liquid -= withdrawal;
+            }
+
+            liquid *= in.monthly_returns_mut;
+
+            illiquid = 0;
+            update_second_eom(year, month, fi, in.second_pillar_1_amount, in.second_pillar_1_rate, in.second_pillar_1_year, in.income_1, in.age_1);
+            update_second_eom(year, month, fi, in.second_pillar_2_amount, in.second_pillar_2_rate, in.second_pillar_2_year, in.income_2, in.age_2);
+            update_third_eom(year, fi, in.third_pillar_1_1_amount, in.third_pillar_1_1_year, in.income_1);
+            update_third_eom(year, fi, in.third_pillar_2_1_amount, in.third_pillar_2_1_year, in.income_2);
+
+            current_nw = liquid + illiquid;
+
+            if (fi && !out.shortfall_year && liquid < 0.0f && illiquid > 0.0f) {
+                out.shortfall_year = year;
+            }
+        }
+
+        const float year_fraction = year == in.start_year ? first_year_fraction : 1.0f;
+
+        current_withdrawal_amount *= std::powf(1.01f, year_fraction); // Adjust for inflation
+
+        // Grow the income
+        in.income_1 *= std::powf(1.0f + in.income_1_rate / 100.0f, year_fraction);
+        in.income_2 *= std::powf(1.0f + in.income_2_rate / 100.0f, year_fraction);
+
+        // The maximum is adapted with the AHV pensions, on odd years
+        if (year % 2 == 0) {
+            contribution_3a += 120;
+        }
+    }
+
+    out.retirement_year  = in.start_year + (in.start_month + out.months) / 12;
+    out.retirement_age_1 = out.retirement_year - in.birth_year_1;
+    out.retirement_age_2 = in.couple ? out.retirement_year - in.birth_year_2 : 0;
+
+    // Retirement lasts until the last death, a person can already be dead at this point
+    out.retirement_years = end_year > out.retirement_year ? end_year - out.retirement_year : 0;
+
+    // It is possible to never reach FI
+    out.fi_reached = fi && out.retirement_years > 0;
+
+    return out;
+}
+
+// The months are the total until FI, to compare with the main projection
+std::string alternative_to_json(const planner_projection& projection) {
+    return std::format(R"("fi_reached": {}, "total_months": {}, "retirement_year": {}, "shortfall_year": {})",
+                       projection.fi_reached,
+                       projection.months,
+                       projection.retirement_year,
+                       projection.shortfall_year);
+}
+
 void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) {
     if (!check_parameters(req,
                           res,
@@ -866,18 +1120,6 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
     const float monthly_returns     = std::powf(1.0f + returns / 100.0f, 1.0f / 12.0f) - 1.0f; // Geometric computation of the monthly returns
     const float monthly_returns_mut = 1.0f + monthly_returns;
 
-    // In today's money. The projection is nominal, so the target must grow with the expenses.
-    const float fi_number = expenses * (100.0f / wr);
-
-    // Expected AHV: 13 monthly payments per year since 2026
-    const float social_yearly_1 = 13.0f * social_amount_1;
-
-    // Estimate of the number of months until retirement
-    size_t months = 0;
-
-    std::vector<float> liquidity;
-    std::vector<float> net_worth;
-
     // When single, we need to zero out some values
     if (situation == "single") {
         income_2                = 0;
@@ -886,217 +1128,94 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
         third_pillar_2_1_amount = 0;
     }
 
-    float liquid   = fi_net_worth;
-    float illiquid = second_pillar_1_amount + second_pillar_2_amount + third_pillar_1_1_amount + third_pillar_2_1_amount;
-
-    float current_nw                = illiquid + liquid;
-    float current_withdrawal_amount = expenses;
-
-    const bool fi_already = current_nw >= fi_number;
-    bool       fi         = fi_already;
-
-    // Net worth at the time of retirement, in today's money
-    float retirement_nw = current_nw;
-
-    // First year during which the liquid net worth is empty while the pillars are still blocked
-    unsigned shortfall_year = 0;
-
-    const float fi_ratio = 100.0f * current_nw / fi_number;
-
-    const float social_yearly_2 = 13.0f * social_amount_2;
-
-    // Maximum for 2027
-    float contribution_3a = 7373;
-
-    // The first year is only simulated from the current month
-    const float first_year_fraction = (12 - start_month) / 12.0f;
-
-    // The 3a is the first part of the savings, up to the maximum. There are no contributions without a 3a.
-    auto third_contribution = [&](size_t year, float amount, unsigned withdraw_year, float income) {
-        if (amount <= 0.0f || year >= withdraw_year) {
-            return 0.0f;
-        }
-
-        // TODO Handle multiple 3a
-        return std::clamp(income * (sr / 100.0f), 0.0f, contribution_3a);
+    const planner_inputs inputs{
+            .start_year              = start_year,
+            .start_month             = start_month,
+            .couple                  = situation == "couple",
+            .life_expectancy         = life_expectancy,
+            .wr                      = wr,
+            .sr                      = sr,
+            .expenses                = expenses,
+            .fi_net_worth            = fi_net_worth,
+            .extra_amount            = extra_amount,
+            .monthly_returns_mut     = monthly_returns_mut,
+            .birth_year_1            = birth_year_1,
+            .birth_year_2            = birth_year_2,
+            .age_1                   = age_1,
+            .age_2                   = age_2,
+            .death_year_1            = death_year_1,
+            .death_year_2            = death_year_2,
+            .income_1                = income_1,
+            .income_2                = income_2,
+            .income_1_rate           = income_1_rate,
+            .income_2_rate           = income_2_rate,
+            .social_yearly_1         = 13.0f * social_amount_1, // Expected AHV: 13 monthly payments per year since 2026
+            .social_yearly_2         = 13.0f * social_amount_2,
+            .social_year_1           = social_year_1,
+            .social_year_2           = social_year_2,
+            .second_pillar_1_amount  = second_pillar_1_amount,
+            .second_pillar_2_amount  = second_pillar_2_amount,
+            .second_pillar_1_rate    = second_pillar_1_rate,
+            .second_pillar_2_rate    = second_pillar_2_rate,
+            .second_pillar_1_year    = second_pillar_1_year,
+            .second_pillar_2_year    = second_pillar_2_year,
+            .third_pillar_1_1_amount = third_pillar_1_1_amount,
+            .third_pillar_2_1_amount = third_pillar_2_1_amount,
+            .third_pillar_1_1_year   = third_pillar_1_1_year,
+            .third_pillar_2_1_year   = third_pillar_2_1_year,
     };
 
-    auto update_second_eom = [&](size_t year, size_t month, bool fi, float& amount, float rate, unsigned withdraw_year, unsigned income, size_t age) {
-        if (amount) {
-            if (year >= withdraw_year) {
-                // Transfer second pillar to liquid net worth
-                liquid += amount;
-                amount = 0;
-            } else {
-                if (fi) {
-                    // Once we reach FI, the second pillar is transferred to a vested benefits account
-                    // So it grows normally but is still illiquid
-                    amount *= monthly_returns_mut;
-                } else {
-                    // Traditionally, second pillars only get interest once a year
-                    if (year != start_year && month == 1) {
-                        amount *= 1.0f + (rate / 100.0f) * (year == start_year + 1 ? first_year_fraction : 1.0f);
-                    }
+    const auto projection = project_fi(inputs);
 
-                    // Monthly contribution based on income
+    // What would help to reach FI earlier: saving 5% more of the income, or spending 5000 less per year in retirement
 
-                    const size_t current_age = age + year - start_year;
+    auto more_savings = inputs;
+    more_savings.sr   = std::min(sr + 5.0f, 100.0f);
 
-                    if (current_age < 35) {
-                        amount += (income / 24.0f) * 0.07f;
-                    } else if (current_age < 45) {
-                        amount += (income / 24.0f) * 0.10f;
-                    } else if (current_age < 55) {
-                        amount += (income / 24.0f) * 0.15f;
-                    } else {
-                        amount += (income / 24.0f) * 0.18f;
-                    }
-                }
+    auto less_expenses     = inputs;
+    less_expenses.expenses = expenses > 5000.0f ? expenses - 5000.0f : expenses;
 
-                illiquid += amount;
-            }
-        }
-    };
-
-    auto update_third_eom = [&](size_t year, bool fi, float& amount, unsigned withdraw_year, float income) {
-        if (amount) {
-            if (year >= withdraw_year) {
-                // Transfer third pillar to liquid net worth
-                liquid += amount;
-                amount = 0;
-            } else {
-                if (!fi) {
-                    amount += third_contribution(year, amount, withdraw_year, income) / 12.0f;
-                }
-
-                // We assume that the 3a is invested the same as the portfolio
-                amount *= monthly_returns_mut;
-
-                illiquid += amount;
-            }
-        }
-    };
-
-    size_t end_year = start_year + (life_expectancy - age_1);
-
-    if (situation == "couple") {
-        end_year = start_year + (life_expectancy - std::min(age_1, age_2));
-    }
-
-    for (size_t year = start_year; year < end_year; ++year) {
-        liquidity.emplace_back(liquid);
-        net_worth.emplace_back(current_nw);
-
-        // Compute the liquid net worth
-
-        for (size_t month = year == start_year ? start_month : 0; month < 12; ++month) {
-            const float inflation = current_withdrawal_amount / expenses;
-
-            if (!fi && current_nw < fi_number * inflation) {
-                // The savings that do not go to the 3a are invested in the portfolio
-                liquid += (income_1 * (sr / 100.0f) - third_contribution(year, third_pillar_1_1_amount, third_pillar_1_1_year, income_1)) / 12.0f;
-                liquid += (income_2 * (sr / 100.0f) - third_contribution(year, third_pillar_2_1_amount, third_pillar_2_1_year, income_2)) / 12.0f;
-
-                ++months; // One more month to reach FI
-            } else {
-                if (!fi) {
-                    retirement_nw = current_nw / inflation;
-                }
-
-                fi = true;
-
-                // There are two cases based on social security
-
-                auto withdrawal = current_withdrawal_amount / 12.0f;
-                if (year >= social_year_1 && year <= death_year_1) {
-                    withdrawal -= inflation * social_yearly_1 / 12.0f;
-                }
-                if (year >= social_year_2 && year <= death_year_2) {
-                    withdrawal -= inflation * social_yearly_2 / 12.0f;
-                }
-
-                withdrawal -= inflation * extra_amount;
-
-                liquid -= withdrawal;
-            }
-
-            liquid *= monthly_returns_mut;
-
-            illiquid = 0;
-            update_second_eom(year, month, fi, second_pillar_1_amount, second_pillar_1_rate, second_pillar_1_year, income_1, age_1);
-            update_second_eom(year, month, fi, second_pillar_2_amount, second_pillar_2_rate, second_pillar_2_year, income_2, age_2);
-            update_third_eom(year, fi, third_pillar_1_1_amount, third_pillar_1_1_year, income_1);
-            update_third_eom(year, fi, third_pillar_2_1_amount, third_pillar_2_1_year, income_2);
-
-            current_nw = liquid + illiquid;
-
-            if (fi && !shortfall_year && liquid < 0.0f && illiquid > 0.0f) {
-                shortfall_year = year;
-            }
-        }
-
-        const float year_fraction = year == start_year ? first_year_fraction : 1.0f;
-
-        current_withdrawal_amount *= std::powf(1.01f, year_fraction); // Adjust for inflation
-
-        // Grow the income
-        income_1 *= std::powf(1.0f + income_1_rate / 100.0f, year_fraction);
-        income_2 *= std::powf(1.0f + income_2_rate / 100.0f, year_fraction);
-
-        // The maximum is adapted with the AHV pensions, on odd years
-        if (year % 2 == 0) {
-            contribution_3a += 120;
-        }
-    }
-
-    const unsigned retirement_year  = start_year + (start_month + months) / 12;
-    const unsigned retirement_age_1 = retirement_year - birth_year_1;
-    const unsigned retirement_age_2 = situation == "couple" ? retirement_year - birth_year_2 : 0;
-
-    // Retirement lasts until the last death, a person can already be dead at this point
-    const unsigned retirement_years = end_year > retirement_year ? end_year - retirement_year : 0;
-
-    // It is possible to never reach FI
-    const bool fi_reached = fi && retirement_years > 0;
+    const auto more_savings_projection  = project_fi(more_savings);
+    const auto less_expenses_projection = project_fi(less_expenses);
 
     // These are not errors, the projection is still valid
-    if (!fi_reached) {
+    if (!projection.fi_reached) {
         message = "You will not reach Financial Independence within your life expectancy.";
-    } else if (shortfall_year) {
+    } else if (projection.shortfall_year) {
         message = std::format(
                 "Your liquid net worth would be empty in {}, before you can withdraw all your pillars. "
                 "The chance of success does not take this into account.",
-                shortfall_year);
+                projection.shortfall_year);
     }
 
     // Run the scenario through historical data to assess success rate
 
     float success_rate = 0.0f;
 
-    if (fi_reached) {
+    if (projection.fi_reached) {
         swr::scenario scenario;
 
         // Don't run for too long
         scenario.timeout_msecs = 200;
 
         // Everything is in today's money. What is withdrawn is the expenses, regardless of the net worth.
-        scenario.initial_value = retirement_nw;
-        scenario.wr            = 100.0f * expenses / retirement_nw;
+        scenario.initial_value = projection.retirement_nw;
+        scenario.wr            = 100.0f * expenses / projection.retirement_nw;
 
         // Enable social security for each person, if configured
         auto add_pension = [&](float amount, unsigned social_year, unsigned death_year) {
-            if (amount > 0.0f && death_year >= retirement_year) {
-                const size_t delay = social_year > retirement_year ? social_year - retirement_year : 0;
-                scenario.pensions.push_back({delay, death_year - retirement_year + 1, amount});
+            if (amount > 0.0f && death_year >= projection.retirement_year) {
+                const size_t delay = social_year > projection.retirement_year ? social_year - projection.retirement_year : 0;
+                scenario.pensions.push_back({delay, death_year - projection.retirement_year + 1, amount});
             }
         };
 
-        add_pension(social_yearly_1, social_year_1, death_year_1);
-        add_pension(social_yearly_2, social_year_2, death_year_2);
+        add_pension(inputs.social_yearly_1, social_year_1, death_year_1);
+        add_pension(inputs.social_yearly_2, social_year_2, death_year_2);
 
         // The extra income is also indexed, for the entire retirement (simulation expects yearly, API expects monthly)
         if (extra_amount > 0.0f) {
-            scenario.pensions.push_back({0, retirement_years, 12.0f * extra_amount});
+            scenario.pensions.push_back({0, projection.retirement_years, 12.0f * extra_amount});
         }
 
         // For now cannot be configured
@@ -1113,7 +1232,7 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
         scenario.values    = values;
         prepare_exchange_rates(scenario, "usd");
 
-        scenario.years = retirement_years;
+        scenario.years = projection.retirement_years;
         auto results   = simulation(scenario);
 
         if (results.error) {
@@ -1136,22 +1255,24 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
        << R"(  "message": ")" << message << "\",\n"
        << "  \"error\": " << (error ? "true" : "false") << ",\n"
        << "  \"separated\": true,\n"
-       << "  \"fi\": " << (fi_already ? "true" : "false") << ",\n"
-       << "  \"fi_reached\": " << (fi_reached ? "true" : "false") << ",\n"
-       << "  \"fi_ratio\": " << fi_ratio << ",\n"
-       << "  \"shortfall_year\": " << shortfall_year << ",\n"
-       << "  \"fi_number\": " << std::setprecision(2) << std::fixed << fi_number << ",\n"
-       << "  \"years\": " << months / 12 << ",\n"
-       << "  \"months\": " << months % 12 << ",\n"
-       << "  \"retirement_year\": " << retirement_year << ",\n"
-       << "  \"retirement_age\": " << retirement_age_1 << ",\n" // TODO Remove later
-       << "  \"retirement_age_1\": " << retirement_age_1 << ",\n"
-       << "  \"retirement_age_2\": " << retirement_age_2 << ",\n"
-       << "  \"retirement_years\": " << retirement_years << ",\n"
+       << "  \"fi\": " << (projection.fi_already ? "true" : "false") << ",\n"
+       << "  \"fi_reached\": " << (projection.fi_reached ? "true" : "false") << ",\n"
+       << "  \"fi_ratio\": " << projection.fi_ratio << ",\n"
+       << "  \"shortfall_year\": " << projection.shortfall_year << ",\n"
+       << "  \"fi_number\": " << std::setprecision(2) << std::fixed << projection.fi_number << ",\n"
+       << "  \"years\": " << projection.months / 12 << ",\n"
+       << "  \"months\": " << projection.months % 12 << ",\n"
+       << "  \"retirement_year\": " << projection.retirement_year << ",\n"
+       << "  \"retirement_age\": " << projection.retirement_age_1 << ",\n" // TODO Remove later
+       << "  \"retirement_age_1\": " << projection.retirement_age_1 << ",\n"
+       << "  \"retirement_age_2\": " << projection.retirement_age_2 << ",\n"
+       << "  \"retirement_years\": " << projection.retirement_years << ",\n"
        << "  \"success_rate\": " << success_rate << ",\n"
        << "  \"returns\": " << returns << ",\n"
-       << "  \"liquidity\": " << vector_to_json(liquidity) << ",\n"
-       << "  \"net_worth\": " << vector_to_json(net_worth) << "\n"
+       << "  \"liquidity\": " << vector_to_json(projection.liquidity) << ",\n"
+       << "  \"net_worth\": " << vector_to_json(projection.net_worth) << ",\n"
+       << "  \"more_savings\": { \"sr\": " << more_savings.sr << ", " << alternative_to_json(more_savings_projection) << " },\n"
+       << "  \"less_expenses\": { \"expenses\": " << less_expenses.expenses << ", " << alternative_to_json(less_expenses_projection) << " }\n"
        << "}}";
 
     res.set_content(ss.str(), "text/json");
