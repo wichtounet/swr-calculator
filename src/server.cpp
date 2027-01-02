@@ -905,10 +905,21 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
 
     const float social_yearly_2 = 13.0f * social_amount_2;
 
-    float contribution_3a = 7258;
+    // Maximum for 2027
+    float contribution_3a = 7373;
 
     // The first year is only simulated from the current month
     const float first_year_fraction = (12 - start_month) / 12.0f;
+
+    // The 3a is the first part of the savings, up to the maximum. There are no contributions without a 3a.
+    auto third_contribution = [&](size_t year, float amount, unsigned withdraw_year, float income) {
+        if (amount <= 0.0f || year >= withdraw_year) {
+            return 0.0f;
+        }
+
+        // TODO Handle multiple 3a
+        return std::clamp(income * (sr / 100.0f), 0.0f, contribution_3a);
+    };
 
     auto update_second_eom = [&](size_t year, size_t month, bool fi, float& amount, float rate, unsigned withdraw_year, unsigned income, size_t age) {
         if (amount) {
@@ -947,23 +958,19 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
         }
     };
 
-    auto update_third_eom = [&](size_t year, size_t month, bool fi, float& amount, unsigned withdraw_year, unsigned income) {
+    auto update_third_eom = [&](size_t year, bool fi, float& amount, unsigned withdraw_year, float income) {
         if (amount) {
             if (year >= withdraw_year) {
                 // Transfer third pillar to liquid net worth
                 liquid += amount;
                 amount = 0;
             } else {
+                if (!fi) {
+                    amount += third_contribution(year, amount, withdraw_year, income) / 12.0f;
+                }
+
                 // We assume that the 3a is invested the same as the portfolio
                 amount *= monthly_returns_mut;
-
-                // Annual contribution to the 3a at the beginning of the year
-                if (!fi && year != start_year && month == 1) {
-                    // TODO Handle multiple 3a
-                    if (income > contribution_3a) {
-                        amount += contribution_3a;
-                    }
-                }
 
                 illiquid += amount;
             }
@@ -986,18 +993,9 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
             const float inflation = current_withdrawal_amount / expenses;
 
             if (!fi && current_nw < fi_number * inflation) {
-                // Without a 3a, there is no contribution to remove from the income
-                if (third_pillar_1_1_amount > 0.0f && income_1 > contribution_3a) {
-                    liquid += ((income_1 - contribution_3a) * (sr / 100.0f)) / 12.0f;
-                } else {
-                    liquid += (income_1 * (sr / 100.0f)) / 12.0f;
-                }
-
-                if (third_pillar_2_1_amount > 0.0f && income_2 > contribution_3a) {
-                    liquid += ((income_2 - contribution_3a) * (sr / 100.0f)) / 12.0f;
-                } else {
-                    liquid += (income_2 * (sr / 100.0f)) / 12.0f;
-                }
+                // The savings that do not go to the 3a are invested in the portfolio
+                liquid += (income_1 * (sr / 100.0f) - third_contribution(year, third_pillar_1_1_amount, third_pillar_1_1_year, income_1)) / 12.0f;
+                liquid += (income_2 * (sr / 100.0f) - third_contribution(year, third_pillar_2_1_amount, third_pillar_2_1_year, income_2)) / 12.0f;
 
                 ++months; // One more month to reach FI
             } else {
@@ -1027,8 +1025,8 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
             illiquid = 0;
             update_second_eom(year, month, fi, second_pillar_1_amount, second_pillar_1_rate, second_pillar_1_year, income_1, age_1);
             update_second_eom(year, month, fi, second_pillar_2_amount, second_pillar_2_rate, second_pillar_2_year, income_2, age_2);
-            update_third_eom(year, month, fi, third_pillar_1_1_amount, third_pillar_1_1_year, income_1);
-            update_third_eom(year, month, fi, third_pillar_2_1_amount, third_pillar_2_1_year, income_2);
+            update_third_eom(year, fi, third_pillar_1_1_amount, third_pillar_1_1_year, income_1);
+            update_third_eom(year, fi, third_pillar_2_1_amount, third_pillar_2_1_year, income_2);
 
             current_nw = liquid + illiquid;
 
@@ -1045,7 +1043,8 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
         income_1 *= std::powf(1.0f + income_1_rate / 100.0f, year_fraction);
         income_2 *= std::powf(1.0f + income_2_rate / 100.0f, year_fraction);
 
-        if (year > start_year && year % 2 == 1) {
+        // The maximum is adapted with the AHV pensions, on odd years
+        if (year % 2 == 0) {
             contribution_3a += 120;
         }
     }

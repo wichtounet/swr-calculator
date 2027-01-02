@@ -486,12 +486,12 @@ float planner(const test_server& server, const httplib::Params& params, const st
     return std::stof(field(body, name));
 }
 
-// The net worth at the start of each year
-std::vector<float> planner_net_worth(const test_server& server, const httplib::Params& params) {
+// The values at the start of each year
+std::vector<float> planner_values(const test_server& server, const httplib::Params& params, const std::string& name) {
     const auto body = server.get("/api/fi_planner", params);
     check_response(body, false);
 
-    const std::string key   = "\"net_worth\": [";
+    const std::string key   = "\"" + name + "\": [";
     const auto        start = body.find(key);
     REQUIRE(start != std::string::npos);
 
@@ -501,6 +501,10 @@ std::vector<float> planner_net_worth(const test_server& server, const httplib::P
         values.push_back(value);
     }
     return values;
+}
+
+std::vector<float> planner_net_worth(const test_server& server, const httplib::Params& params) {
+    return planner_values(server, params, "net_worth");
 }
 
 // The net worth is only a second pillar without interest, so it only changes with its contributions
@@ -596,6 +600,33 @@ TEST_CASE("server/fi_planner/second_pillar/ages") {
     CHECK(contribution(45) == doctest::Approx(7500).epsilon(0.001));
     CHECK(contribution(54) == doctest::Approx(7500).epsilon(0.001));
     CHECK(contribution(55) == doctest::Approx(9000).epsilon(0.001));
+}
+
+TEST_CASE("server/fi_planner/savings") {
+    const test_server server;
+
+    // Without FI nor withdrawal, to only look at the savings
+    auto params = with(with(fi_planner_single, "expenses", "1000000"), "second_pillar_1_amount", "0");
+    params      = with(params, "third_pillar_1_1_age", "100");
+
+    // The 3a is invested like the rest, so using it does not change the total savings, below or above its maximum
+    for (const auto* sr : {"5", "40"}) {
+        CAPTURE(sr);
+
+        const auto with_3a    = planner_net_worth(server, with(with(params, "sr", sr), "third_pillar_1_1_amount", "1"));
+        const auto without_3a = planner_net_worth(server, with(with(params, "sr", sr), "third_pillar_1_1_amount", "0"));
+
+        REQUIRE(with_3a.size() == 47);
+        REQUIRE(without_3a.size() == 47);
+        for (size_t i = 0; i < with_3a.size(); ++i) {
+            CHECK(with_3a[i] == doctest::Approx(without_3a[i]).epsilon(0.001));
+        }
+    }
+
+    // 2500 per year is below the maximum, so everything goes to the 3a and nothing to the portfolio
+    const auto savings    = planner_values(server, with(with(params, "sr", "5"), "third_pillar_1_1_amount", "1"), "liquidity");
+    const auto no_savings = planner_values(server, with(params, "sr", "0"), "liquidity");
+    CHECK(savings.at(10) == doctest::Approx(no_savings.at(10)).epsilon(0.001));
 }
 
 TEST_CASE("server/fi_planner/inflation") {
