@@ -140,6 +140,53 @@ TEST_CASE("simulation/withdrawals") {
     CHECK(res.withdrawn_per_year == approx(40));
 }
 
+TEST_CASE("simulation/real_spending") {
+    auto scenario           = single();
+    scenario.inflation_data = constant(1.01f);
+
+    // The withdrawals follow the inflation, so the real spending is the same every year
+    {
+        const auto res = swr::simulation(scenario);
+        REQUIRE_MESSAGE(!res.error, res.message);
+        REQUIRE(res.spending_real.values.size() == res.successes);
+        REQUIRE(res.spending_real.values.at(0).size() == 5);
+        REQUIRE(res.spending_nominal.values.at(0).size() == 5);
+
+        double index = 1.0;
+        for (size_t year = 0; year < 5; ++year) {
+            CAPTURE(year);
+
+            double nominal = 0.0;
+            for (size_t month = 0; month < 12; ++month) {
+                index *= 1.01;
+                nominal += index * 40.0 / 12.0;
+            }
+
+            CHECK(res.spending_nominal.values[0][year] == approx(nominal));
+            CHECK(res.spending_real.values[0][year] == approx(40));
+        }
+
+        CHECK(res.spending_real.average == approx(40));
+        CHECK(res.spending_real.median == approx(40));
+        CHECK(res.spending_real.minimum == approx(40));
+        CHECK(res.spending_real.maximum == approx(40));
+
+        // The nominal spending increases by 12.7% per year
+        CHECK(res.spending_nominal.percentage(res.spending_nominal.years_volatile_up) == approx(100));
+        CHECK(res.spending_real.percentage(res.spending_real.years_volatile_up) == 0.0f);
+    }
+
+    // Without inflation, both are the same
+    {
+        scenario.inflation_data = constant(1.0f);
+        scenario.wmethod        = swr::WithdrawalMethod::CURRENT;
+
+        const auto res = swr::simulation(scenario);
+        REQUIRE_MESSAGE(!res.error, res.message);
+        CHECK(res.spending_real.values == res.spending_nominal.values);
+    }
+}
+
 TEST_CASE("simulation/failure") {
     // 22.5 per month, there is not enough money in the 45th month
     auto scenario = single();
