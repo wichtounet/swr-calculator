@@ -685,6 +685,17 @@ TEST_CASE("server/fi_planner/alternatives") {
         CHECK(std::stof(field(less, "total_months")) == total_months(with(params, "expenses", "55000")));
         CHECK(std::stof(field(savings, "total_months")) < total_months(params));
         CHECK(std::stof(field(less, "total_months")) < total_months(params));
+
+        const auto pessimistic = alternative(params, "pessimistic");
+        const auto optimistic  = alternative(params, "optimistic");
+
+        CHECK(std::stof(field(pessimistic, "returns")) == planner(server, with(params, "returns", "30"), "returns"));
+        CHECK(std::stof(field(optimistic, "returns")) == planner(server, with(params, "returns", "70"), "returns"));
+
+        CHECK(std::stof(field(pessimistic, "total_months")) == total_months(with(params, "returns", "30")));
+        CHECK(std::stof(field(optimistic, "total_months")) == total_months(with(params, "returns", "70")));
+        CHECK(std::stof(field(pessimistic, "total_months")) > total_months(params));
+        CHECK(std::stof(field(optimistic, "total_months")) < total_months(params));
     }
 
     // The values stay valid
