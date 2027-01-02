@@ -1066,12 +1066,12 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
     const std::string situation = req.get_param_value("situation");
 
     if (birth_year_1 >= start_year) {
-        set_error(res, "There is something wrong with a birth year (too low)");
+        set_error(res, "There is something wrong with a birth year (too high)");
         return;
     }
 
     if (situation == "couple" && birth_year_2 >= start_year) {
-        set_error(res, "There is something wrong with a birth year (too low)");
+        set_error(res, "There is something wrong with a birth year (too high)");
         return;
     }
 

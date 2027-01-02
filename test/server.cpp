@@ -7,6 +7,8 @@
 
 #include <chrono>
 #include <cmath>
+#include <format>
+#include <functional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -18,6 +20,8 @@
 #include "doctest.h"
 
 #include "server.hpp"
+#include "simulation.hpp"
+#include "utils.hpp"
 
 // These tests read stock-data, they must run from the root of the repository
 
@@ -417,6 +421,263 @@ TEST_CASE("server/simple/json/error") {
     check_response(server.get("/api/simple", with(simple_params, "start", "2025")), true);
 }
 
+namespace {
+
+// The form of the advanced calculator sends one parameter per asset
+const std::vector<std::string> form_assets{
+        "us_stocks", "us_bonds", "commodities", "ch_houses", "ch_apartments", "ch_buildings", "gold", "cash", "ex_us_stocks", "ch_stocks", "ch_bonds"};
+
+httplib::Params advanced_params(const std::string& portfolio) {
+    auto params = simple_params;
+    params.erase("portfolio");
+
+    for (const auto& asset : form_assets) {
+        params.emplace("p_" + asset, "0");
+    }
+
+    for (const auto& position : swr::parse_portfolio(portfolio, false)) {
+        params = with(params, "p_" + position.asset, std::to_string(position.allocation));
+    }
+
+    return params;
+}
+
+// The scenario that the API must simulate, with the default value of each option
+swr::scenario advanced_scenario(const std::string& portfolio) {
+    swr::scenario scenario;
+    scenario.portfolio          = swr::parse_portfolio(portfolio, false);
+    scenario.years              = 30;
+    scenario.wr                 = 4.0f;
+    scenario.start_year         = 1871;
+    scenario.end_year           = 2024;
+    scenario.withdraw_frequency = 12;
+    scenario.threshold          = 0.01f;
+    scenario.strict_validation  = false;
+    return scenario;
+}
+
+using result_fields = std::vector<std::pair<std::string, std::string>>;
+
+result_fields expected_fields(swr::scenario scenario, const std::string& inflation, const std::string& currency) {
+    swr::normalize_portfolio(scenario.portfolio);
+    scenario.values         = swr::load_values(scenario.portfolio);
+    scenario.inflation_data = swr::load_inflation(scenario.values, inflation);
+    REQUIRE(swr::prepare_exchange_rates(scenario, currency));
+
+    const auto res = swr::simulation(scenario);
+    REQUIRE_MESSAGE(!res.error, res.message);
+
+    auto number = [](float value) { return std::format("{:.2f}", value); };
+
+    return {{"successes", std::to_string(res.successes)},
+            {"failures", std::to_string(res.failures)},
+            {"success_rate", number(res.success_rate)},
+            {"tv_average", number(res.tv.average)},
+            {"tv_median", number(res.tv.median)},
+            {"worst_tv", number(res.tv.worst)},
+            {"best_tv", number(res.tv.best)},
+            {"real_tv_average", number(res.tv_real.average)},
+            {"real_tv_median", number(res.tv_real.median)},
+            {"real_worst_tv", number(res.tv_real.worst)},
+            {"real_best_tv", number(res.tv_real.best)},
+            {"spending_average", number(res.spending_nominal.average)},
+            {"spending_median", number(res.spending_nominal.median)},
+            {"spending_minimum", number(res.spending_nominal.minimum)},
+            {"spending_maximum", number(res.spending_nominal.maximum)},
+            {"real_spending_average", number(res.spending_real.average)},
+            {"real_spending_median", number(res.spending_real.median)},
+            {"real_spending_minimum", number(res.spending_real.minimum)},
+            {"real_spending_maximum", number(res.spending_real.maximum)}};
+}
+
+result_fields response_fields(const std::string& body, const result_fields& expected) {
+    result_fields fields;
+    for (const auto& [name, value] : expected) {
+        fields.emplace_back(name, field(body, name));
+    }
+    return fields;
+}
+
+void check_fields(const std::string& body, const result_fields& expected) {
+    check_response(body, false);
+    for (const auto& [name, value] : expected) {
+        CAPTURE(name);
+        CHECK(field(body, name) == value);
+    }
+}
+
+} // namespace
+
+// Each option must be given to the simulation, and change its results
+TEST_CASE("server/simple/options") {
+    const test_server server;
+
+    struct option {
+        std::string                         name;
+        httplib::Params                     params;
+        std::function<void(swr::scenario&)> apply;
+        httplib::Params                     reference = {}; // The options that are necessary for this one
+        std::string                         inflation = "us_inflation";
+        std::string                         currency  = "usd";
+    };
+
+    const httplib::Params threshold{{"rebalance", "threshold"}};
+    const httplib::Params current{{"withdraw_method", "current"}};
+    const httplib::Params final_threshold{{"final_threshold", "50"}};
+    const httplib::Params social{{"social_security", "true"}, {"social_coverage", "30"}};
+    const httplib::Params cash{{"initial_cash", "100"}};
+    const httplib::Params monthly_cash{{"initial_cash", "100"}, {"withdraw_frequency", "1"}};
+    const httplib::Params glidepath{{"gp", "true"}, {"gp_pass", "0.5"}, {"gp_goal", "80"}};
+
+    auto set_social = [](swr::scenario& s) {
+        s.social_security = true;
+        s.social_coverage = 0.3f;
+    };
+
+    auto set_glidepath = [](swr::scenario& s) {
+        s.glidepath = true;
+        s.gp_pass   = 0.5f;
+        s.gp_goal   = 80.0f;
+    };
+
+    const std::vector<option> options{
+            {"initial", {{"initial", "5000"}}, [](auto& s) { s.initial_value = 5000.0f; }},
+            {"fees", {{"fees", "1"}}, [](auto& s) { s.fees = 0.01f; }},
+            {"rebalance", {{"rebalance", "yearly"}}, [](auto& s) { s.rebalance = swr::Rebalancing::YEARLY; }},
+            {"rebalance_threshold",
+             {{"rebalance_threshold", "10"}},
+             [](auto& s) {
+                 s.rebalance = swr::Rebalancing::THRESHOLD;
+                 s.threshold = 0.1f;
+             },
+             threshold},
+            {"final_threshold", final_threshold, [](auto& s) { s.final_threshold = 0.5f; }},
+            {"final_inflation",
+             {{"final_inflation", "false"}},
+             [](auto& s) {
+                 s.final_threshold = 0.5f;
+                 s.final_inflation = false;
+             },
+             final_threshold},
+            {"social_coverage", social, set_social},
+            {"social_delay",
+             {{"social_delay", "10"}},
+             [&](auto& s) {
+                 set_social(s);
+                 s.social_delay = 10;
+             },
+             social},
+            {"social_amount",
+             {{"social_amount", "15"}},
+             [&](auto& s) {
+                 set_social(s);
+                 s.social_amount = 15.0f;
+             },
+             social},
+            {"withdraw_frequency", {{"withdraw_frequency", "1"}}, [](auto& s) { s.withdraw_frequency = 1; }},
+            {"withdraw_method", current, [](auto& s) { s.wmethod = swr::WithdrawalMethod::CURRENT; }},
+            {"withdraw_minimum",
+             {{"withdraw_minimum", "5"}},
+             [](auto& s) {
+                 s.wmethod = swr::WithdrawalMethod::CURRENT;
+                 s.minimum = 0.05f;
+             },
+             current},
+            {"withdraw_selection/stocks", {{"withdraw_selection", "stocks"}}, [](auto& s) { s.wselection = swr::WithdrawalSelection::STOCKS; }},
+            {"withdraw_selection/bonds", {{"withdraw_selection", "bonds"}}, [](auto& s) { s.wselection = swr::WithdrawalSelection::BONDS; }},
+            {"initial_cash", cash, [](auto& s) { s.initial_cash = 100.0f; }},
+            {"cash_method",
+             {{"cash_method", "smart"}},
+             [](auto& s) {
+                 s.withdraw_frequency = 1;
+                 s.initial_cash       = 100.0f;
+                 s.cash_simple        = false;
+             },
+             monthly_cash},
+            {"glidepath", glidepath, set_glidepath},
+            {"extra_income_amount",
+             {{"extra_income_amount", "12"}},
+             [](auto& s) {
+                 s.extra_income        = true;
+                 s.extra_income_amount = 12.0f;
+             }},
+            {"inflation2", {{"inflation2", "no_inflation"}}, [](auto&) {}, {}, "no_inflation"},
+            {"currency", {{"currency", "chf"}}, [](auto&) {}, {}, "us_inflation", "chf"},
+    };
+
+    const std::string portfolio = "us_stocks:60;us_bonds:40;";
+
+    for (const auto& option : options) {
+        CAPTURE(option.name);
+
+        auto params = advanced_params(portfolio);
+        for (const auto& [name, value] : option.reference) {
+            params = with(params, name, value);
+        }
+        const auto reference = server.get("/api/simple", params);
+        check_response(reference, false);
+
+        for (const auto& [name, value] : option.params) {
+            params = with(params, name, value);
+        }
+
+        auto scenario = advanced_scenario(portfolio);
+        option.apply(scenario);
+
+        const auto expected = expected_fields(scenario, option.inflation, option.currency);
+        check_fields(server.get("/api/simple", params), expected);
+
+        // Without this, an ignored option would not be detected
+        CHECK(response_fields(reference, expected) != expected);
+    }
+}
+
+TEST_CASE("server/simple/portfolios") {
+    const test_server server;
+
+    // Each parameter must be for the correct asset
+    for (const auto& asset : form_assets) {
+        CAPTURE(asset);
+        const auto portfolio = asset + ":100;";
+        check_fields(server.get("/api/simple", advanced_params(portfolio)), expected_fields(advanced_scenario(portfolio), "us_inflation", "usd"));
+    }
+
+    // Up to eight assets
+    for (const std::string portfolio : {"us_stocks:40;us_bonds:30;gold:20;cash:10;",
+                                        "us_stocks:40;us_bonds:20;commodities:10;gold:10;ex_us_stocks:20;",
+                                        "us_stocks:30;us_bonds:10;commodities:10;gold:10;cash:10;ex_us_stocks:10;ch_stocks:10;ch_bonds:10;"}) {
+        CAPTURE(portfolio);
+        const auto expected = expected_fields(advanced_scenario(portfolio), "us_inflation", "usd");
+        check_fields(server.get("/api/simple", advanced_params(portfolio)), expected);
+    }
+
+    // Nine assets, and allocations that are not 100%
+    check_response(server.get("/api/simple",
+                              advanced_params("us_stocks:20;us_bonds:10;commodities:10;gold:10;cash:10;ex_us_stocks:10;ch_stocks:10;ch_bonds:10;ch_houses:10;")),
+                   true);
+    check_response(server.get("/api/simple", advanced_params("us_stocks:60;us_bonds:50;")), true);
+
+    auto missing = advanced_params("us_stocks:100;");
+    missing.erase("p_gold");
+    check_response(server.get("/api/simple", missing), true);
+}
+
+TEST_CASE("server/simple/random") {
+    const test_server server;
+
+    // Few years, to stay far from the time limit of the server
+    const auto params = with(advanced_params("us_stocks:60;us_bonds:40;"), "years", "10");
+
+    // These results are random, but the number of simulations is fixed
+    for (const auto* simulation : {"bootstrapping", "monte_carlo"}) {
+        CAPTURE(simulation);
+
+        const auto body = server.get("/api/simple", with(params, "simulation", simulation));
+        check_response(body, false);
+        CHECK(std::stoi(field(body, "successes")) + std::stoi(field(body, "failures")) == 2500);
+    }
+}
+
 TEST_CASE("server/retirement/json") {
     const test_server server;
 
@@ -718,4 +979,21 @@ TEST_CASE("server/fi_planner/never_fi") {
 TEST_CASE("server/fi_planner/no_expenses") {
     const test_server server;
     check_response(server.get("/api/fi_planner", with(fi_planner_single, "expenses", "")), true);
+}
+
+TEST_CASE("server/fi_planner/birth_year") {
+    const test_server server;
+
+    auto message = [&](const httplib::Params& params) {
+        const auto body = server.get("/api/fi_planner", params);
+        check_response(body, true);
+        return body;
+    };
+
+    const auto couple = with(fi_planner_single, "situation", "couple");
+
+    CHECK(message(with(fi_planner_single, "birth_year_1", born(0))).contains("birth year (too high)"));
+    CHECK(message(with(couple, "birth_year_2", born(-5))).contains("birth year (too high)"));
+    CHECK(message(with(fi_planner_single, "birth_year_1", born(86))).contains("birth year (age too high)"));
+    CHECK(message(with(couple, "birth_year_2", born(100))).contains("birth year (age too high)"));
 }
