@@ -136,7 +136,7 @@ TEST_CASE("simulation/withdrawals") {
     CHECK(res.tv.median == approx(800));
     CHECK(res.tv.best == approx(800));
     CHECK(res.tv.average == approx(800));
-    CHECK(res.spending_average == approx(40));
+    CHECK(res.spending_nominal.average == approx(40));
     CHECK(res.withdrawn_per_year == approx(40));
 }
 
@@ -351,8 +351,8 @@ TEST_CASE("simulation/vpw") {
     const auto res = swr::simulation(scenario);
 
     REQUIRE_FALSE(res.error);
-    REQUIRE_FALSE(res.spending.empty());
-    REQUIRE(res.spending[0].size() == 10);
+    REQUIRE_FALSE(res.spending_nominal.values.empty());
+    REQUIRE(res.spending_nominal.values[0].size() == 10);
 
     // The first payment of an annuity at 5%, in percent of the portfolio, from 10 years to 1 year remaining
     const std::vector<double> percentages{12.334, 13.399, 14.735, 16.459, 18.764, 21.998, 26.858, 34.973, 51.220, 100.0};
@@ -363,7 +363,7 @@ TEST_CASE("simulation/vpw") {
 
         // Each month uses a twelfth of the percentage of the year, on the current value
         const double remaining = value * std::pow(1 - percentages[year] / 1200, 12);
-        CHECK(res.spending[0][year] == approx(value - remaining));
+        CHECK(res.spending_nominal.values[0][year] == approx(value - remaining));
         value = remaining;
     }
 
@@ -492,12 +492,12 @@ TEST_CASE("simulation/pensions") {
 
     const auto res = swr::simulation(scenario);
     REQUIRE_MESSAGE(!res.error, res.message);
-    REQUIRE(res.spending.at(0).size() == 5);
-    CHECK(res.spending[0][0] == approx(40.0f));
-    CHECK(res.spending[0][1] == approx(40.0f));
-    CHECK(res.spending[0][2] == approx(28.0f));
-    CHECK(res.spending[0][3] == approx(28.0f));
-    CHECK(res.spending[0][4] == approx(40.0f));
+    REQUIRE(res.spending_nominal.values.at(0).size() == 5);
+    CHECK(res.spending_nominal.values[0][0] == approx(40.0f));
+    CHECK(res.spending_nominal.values[0][1] == approx(40.0f));
+    CHECK(res.spending_nominal.values[0][2] == approx(28.0f));
+    CHECK(res.spending_nominal.values[0][3] == approx(28.0f));
+    CHECK(res.spending_nominal.values[0][4] == approx(40.0f));
 
     // During the entire simulation
     scenario.pensions = {{0, 5, 12.0f}};
@@ -732,29 +732,28 @@ TEST_CASE("results/spending") {
     swr::results                    res;
     std::vector<std::vector<float>> spending{{100, 160, 150}, {100, 40, 45}, {100, 100, 100}};
 
-    res.compute_spending(spending, 3);
+    res.spending_nominal.values = spending;
+    res.spending_nominal.compute(3);
 
-    CHECK(res.spending_minimum == approx(185.0 / 3));
-    CHECK(res.spending_median == approx(100));
-    CHECK(res.spending_maximum == approx(410.0 / 3));
-    CHECK(res.spending_average == approx(895.0 / 9));
+    CHECK(res.spending_nominal.minimum == approx(185.0 / 3));
+    CHECK(res.spending_nominal.median == approx(100));
+    CHECK(res.spending_nominal.maximum == approx(410.0 / 3));
+    CHECK(res.spending_nominal.average == approx(895.0 / 9));
 
-    CHECK(res.spending_years_compared == 6);
-    CHECK(res.years_large_spending == 2);
-    CHECK(res.years_small_spending == 2);
-    CHECK(res.years_volatile_up_spending == 2);
-    CHECK(res.years_volatile_down_spending == 1);
-    CHECK(res.spending_percentage(3) == approx(50));
+    CHECK(res.spending_nominal.years_compared == 6);
+    CHECK(res.spending_nominal.years_large == 2);
+    CHECK(res.spending_nominal.years_small == 2);
+    CHECK(res.spending_nominal.years_volatile_up == 2);
+    CHECK(res.spending_nominal.years_volatile_down == 1);
+    CHECK(res.spending_nominal.percentage(3) == approx(50));
 }
 
 TEST_CASE("results/spending/empty") {
     swr::results                    res;
-    std::vector<std::vector<float>> spending;
+    res.spending_nominal.compute(30);
 
-    res.compute_spending(spending, 30);
-
-    CHECK(res.spending_average == 0.0f);
-    CHECK(res.spending_percentage(0) == 0.0f);
+    CHECK(res.spending_nominal.average == 0.0f);
+    CHECK(res.spending_nominal.percentage(0) == 0.0f);
 }
 
 TEST_CASE("results/record_failure") {

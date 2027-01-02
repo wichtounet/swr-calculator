@@ -452,10 +452,10 @@ void swr::multiple_wr_spending_graph(swr::Graph& graph, swr::scenario scenario, 
 
         auto results = swr::simulation(scenario);
 
-        max_spending[wr] = results.spending_maximum;
-        min_spending[wr] = results.spending_minimum;
-        avg_spending[wr] = results.spending_average;
-        med_spending[wr] = results.spending_median;
+        max_spending[wr] = results.spending_nominal.maximum;
+        min_spending[wr] = results.spending_nominal.minimum;
+        avg_spending[wr] = results.spending_nominal.average;
+        med_spending[wr] = results.spending_nominal.median;
     }
 
     graph.add_legend("MAX");
@@ -482,10 +482,10 @@ void swr::multiple_wr_spending_trend_graph(swr::Graph& graph, swr::scenario scen
 
         auto results = swr::simulation(scenario);
 
-        small_spending[wr]         = 100.0f * (results.years_small_spending / static_cast<float>(results.successes * scenario.years));
-        large_spending[wr]         = 100.0f * (results.years_large_spending / static_cast<float>(results.successes * scenario.years));
-        volatile_up_spending[wr]   = 100.0f * (results.years_volatile_up_spending / static_cast<float>(results.successes * scenario.years));
-        volatile_down_spending[wr] = 100.0f * (results.years_volatile_down_spending / static_cast<float>(results.successes * scenario.years));
+        small_spending[wr]         = 100.0f * (results.spending_nominal.years_small / static_cast<float>(results.successes * scenario.years));
+        large_spending[wr]         = 100.0f * (results.spending_nominal.years_large / static_cast<float>(results.successes * scenario.years));
+        volatile_up_spending[wr]   = 100.0f * (results.spending_nominal.years_volatile_up / static_cast<float>(results.successes * scenario.years));
+        volatile_down_spending[wr] = 100.0f * (results.spending_nominal.years_volatile_down / static_cast<float>(results.successes * scenario.years));
     }
 
     graph.add_legend("Small Spending Years");
@@ -510,10 +510,10 @@ void swr::multiple_wr_spending_sheets(swr::scenario scenario, float start_wr, fl
     for (float wr = start_wr; wr < end_wr + add_wr / 2.0f; wr += add_wr) {
         scenario.wr          = wr;
         auto monthly_results = swr::simulation(scenario);
-        min_spending.push_back(monthly_results.spending_minimum);
-        max_spending.push_back(monthly_results.spending_maximum);
-        avg_spending.push_back(monthly_results.spending_average);
-        med_spending.push_back(monthly_results.spending_median);
+        min_spending.push_back(monthly_results.spending_nominal.minimum);
+        max_spending.push_back(monthly_results.spending_nominal.maximum);
+        avg_spending.push_back(monthly_results.spending_nominal.average);
+        med_spending.push_back(monthly_results.spending_nominal.median);
     }
 
     csv_print("MIN", min_spending);

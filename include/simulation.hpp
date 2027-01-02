@@ -227,6 +227,37 @@ struct terminal_stats {
     }
 };
 
+struct spending_stats {
+    std::vector<std::vector<float>> values;
+
+    float average = 0.0f;
+    float median  = 0.0f;
+    float minimum = 0.0f;
+    float maximum = 0.0f;
+
+    size_t years_compared      = 0;
+    size_t years_large         = 0;
+    size_t years_small         = 0;
+    size_t years_volatile_up   = 0;
+    size_t years_volatile_down = 0;
+
+    void record(float amount, bool new_year) {
+        if (new_year) {
+            values.back().push_back(amount);
+        } else {
+            values.back().back() += amount;
+        }
+    }
+
+    void  compute(size_t years);
+
+    float percentage(size_t count) const {
+        return years_compared
+            ? 100.0f * static_cast<float>(count) / static_cast<float>(years_compared)
+            : 0.0f;
+    }
+};
+
 struct results {
     size_t successes = 0;
     size_t failures  = 0;
@@ -236,15 +267,8 @@ struct results {
 
     float success_rate = 0.0f;
 
-    size_t spending_years_compared = 0;
-    float  spending_average             = 0.0f;
-    float  spending_minimum             = 0.0f;
-    float  spending_maximum             = 0.0f;
-    float  spending_median              = 0.0f;
-    size_t years_large_spending         = 0;
-    size_t years_small_spending         = 0;
-    size_t years_volatile_up_spending   = 0;
-    size_t years_volatile_down_spending = 0;
+    spending_stats spending_nominal;
+    spending_stats spending_rel;
 
     size_t worst_duration       = 0;
     size_t worst_starting_month = 0;
@@ -270,10 +294,6 @@ struct results {
     bool        error = false;
 
     std::vector<float> flexible;
-    void               compute_spending(std::vector<std::vector<float>>& terminal_values, size_t years);
-
-    std::vector<std::vector<float>> spending;
-    std::vector<std::vector<float>> rel_spending;
 
     void record_failure(size_t months, size_t current_month, size_t current_year) {
         if (!worst_duration || months < worst_duration) {
@@ -281,12 +301,6 @@ struct results {
             worst_starting_month = current_month;
             worst_starting_year  = current_year;
         }
-    }
-
-    float spending_percentage(size_t count) const {
-        return spending_years_compared
-            ? 100.0f * static_cast<float>(count) / static_cast<float>(spending_years_compared)
-            : 0.0f;
     }
 };
 

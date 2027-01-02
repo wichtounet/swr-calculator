@@ -428,8 +428,8 @@ void swr_simulation_period(swr::results&              res,
     data_vector_array<N> returns;
     data_vector_array<N> exchanges;
 
-    res.spending.emplace_back();
-    res.rel_spending.emplace_back();
+    res.spending_nominal.values.emplace_back();
+    res.spending_rel.values.emplace_back();
 
     swr::context context;
     context.months         = 1;
@@ -537,14 +537,9 @@ void swr_simulation_period(swr::results&              res,
             step([&]() { return withdraw(scenario, context, current_values, market_values, cape); });
 
             if (!scenario.light_mode) {
-                // Record yearly spending by accumulating monthly spending up to the end of the year
-                if ((context.months - 1) % 12 == 0) {
-                    res.spending.back().push_back(context.last_withdrawal_amount);
-                    res.rel_spending.back().push_back(context.last_withdrawal_amount / value_before_withdrawal);
-                } else {
-                    res.spending.back().back() += context.last_withdrawal_amount;
-                    res.rel_spending.back().back() += (context.last_withdrawal_amount / value_before_withdrawal);
-                }
+                const bool new_year = (context.months - 1) % 12 == 0;
+                res.spending_nominal.record(context.last_withdrawal_amount, new_year);
+                res.spending_rel.record(context.last_withdrawal_amount / value_before_withdrawal, new_year);
             }
         }
 
@@ -601,7 +596,8 @@ void swr_simulation_period(swr::results&              res,
         res.flexible.push_back(context.flexible ? 1.0f : 0.0f);
 
         if (failure) {
-            res.spending.pop_back();
+            res.spending_nominal.values.pop_back();
+            res.spending_rel.values.pop_back();
         }
     }
 }
@@ -831,7 +827,9 @@ swr::results swr_simulation_inside(swr::results& res, swr::scenario& scenario, s
     res.success_rate = 100 * (res.successes / static_cast<float>(res.successes + res.failures));
     res.tv.compute();
     res.tv_real.compute();
-    res.compute_spending(res.spending, scenario.years);
+
+    res.spending_nominal.compute(scenario.years);
+    res.spending_rel.compute(scenario.years);
 
     simulations += res.tv.values.size();
 
@@ -1271,47 +1269,47 @@ swr::results swr::simulation(scenario& scenario) {
     return run_simulation(scenario, nullptr);
 }
 
-void swr::results::compute_spending(std::vector<std::vector<float>>& yearly_spending, size_t years) {
-    if (yearly_spending.empty()) {
-        spending_median  = 0;
-        spending_minimum = 0;
-        spending_maximum = 0;
-        spending_average = 0;
+void swr::spending_stats::compute(size_t years) {
+    if (values.empty()) {
+        median  = 0;
+        minimum = 0;
+        maximum = 0;
+        average = 0;
         return;
     }
 
     std::vector<float> spending;
 
-    for (auto& yearly : yearly_spending) {
+    for (auto& yearly : values) {
         spending.push_back(std::accumulate(yearly.begin(), yearly.end(), 0.0f));
 
         for (size_t y = 1; y < yearly.size(); ++y) {
-            ++spending_years_compared;
+            ++years_compared;
 
             if (yearly[y] >= 1.5f * yearly[0]) {
-                ++years_large_spending;
+                ++years_large;
             }
 
             if (yearly[y] <= 0.5f * yearly[0]) {
-                ++years_small_spending;
+                ++years_small;
             }
 
             if (yearly[y] >= 1.1f * yearly[y - 1]) {
-                ++years_volatile_up_spending;
+                ++years_volatile_up;
             }
 
             if (yearly[y] <= 0.9f * yearly[y - 1]) {
-                ++years_volatile_down_spending;
+                ++years_volatile_down;
             }
         }
     }
 
     std::ranges::sort(spending);
 
-    spending_median  = spending[spending.size() / 2] / years;
-    spending_minimum = spending.front() / years;
-    spending_maximum = spending.back() / years;
-    spending_average = (std::accumulate(spending.begin(), spending.end(), 0.0f) / spending.size()) / years;
+    median  = spending[spending.size() / 2] / years;
+    minimum = spending.front() / years;
+    maximum = spending.back() / years;
+    average = (std::accumulate(spending.begin(), spending.end(), 0.0f) / spending.size()) / years;
 }
 
 size_t swr::simulations_ran() {

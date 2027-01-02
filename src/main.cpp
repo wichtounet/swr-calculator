@@ -965,24 +965,24 @@ int cape_graph_scenario(const std::vector<std::string>& args) {
         auto initial_spending = 0.0f;
         auto final_spending = 0.0f;
 
-        for (const auto & spending_history : results.rel_spending) {
+        for (const auto & spending_history : results.spending_rel.values) {
             initial_spending += spending_history.front();
             final_spending += spending_history.back();
         }
 
         // Get the average
-        initial_spending /= results.rel_spending.size();
-        final_spending /= results.rel_spending.size();
+        initial_spending /= results.spending_rel.values.size();
+        final_spending /= results.spending_rel.values.size();
 
         initial_data[name] = 100.0f * initial_spending;
         final_data[name] = 100.0f * final_spending;
     };
 
     auto min_max = [&](const std::string & name, const swr::results & results) {
-        auto min_spending = results.rel_spending.front().front();
-        auto max_spending = results.rel_spending.front().front();
+        auto min_spending = results.spending_rel.values.front().front();
+        auto max_spending = results.spending_rel.values.front().front();
 
-        for (const auto & spending_history : results.rel_spending) {
+        for (const auto & spending_history : results.spending_rel.values) {
             for (auto spending : spending_history) {
                 min_spending = std::min(min_spending, spending);
                 max_spending = std::max(max_spending, spending);
@@ -996,7 +996,7 @@ int cape_graph_scenario(const std::vector<std::string>& args) {
     auto avg_median = [&](const std::string & name, const swr::results & results) {
         std::vector<float> values;
 
-        for (const auto & spending_history : results.rel_spending) {
+        for (const auto & spending_history : results.spending_rel.values) {
             for (auto spending : spending_history) {
                 values.push_back(spending);
             }
@@ -1021,7 +1021,7 @@ int cape_graph_scenario(const std::vector<std::string>& args) {
         float worst_10y = 0.0f;
         float worst_15y = 0.0f;
 
-        for (const auto & spending_history : results.spending) {
+        for (const auto & spending_history : results.spending_nominal.values) {
             for (size_t i = 1; i < spending_history.size(); ++i) {
                 if (spending_history[i-1] > spending_history[i]) {
                     float drop =  1.0f - spending_history[i] / spending_history[i - 1];
@@ -1060,7 +1060,7 @@ int cape_graph_scenario(const std::vector<std::string>& args) {
     auto longest = [&](const std::string & name, const swr::results & results) {
         size_t longest_drop = 0;
 
-        for (const auto & spending_history : results.spending) {
+        for (const auto & spending_history : results.spending_nominal.values) {
             auto base = 0;
 
             for (size_t i = 1; i < spending_history.size(); ++i) {
@@ -2150,10 +2150,10 @@ int die_with_zero_scenario(const std::vector<std::string>& args) {
                                 results_g2[wr] = my_scenario.years * 12;
                             }
 
-                            max_spending[wr] = res.spending_maximum;
-                            min_spending[wr] = res.spending_minimum;
-                            avg_spending[wr] = res.spending_average;
-                            med_spending[wr] = res.spending_median;
+                            max_spending[wr] = res.spending_nominal.maximum;
+                            min_spending[wr] = res.spending_nominal.minimum;
+                            avg_spending[wr] = res.spending_nominal.average;
+                            med_spending[wr] = res.spending_nominal.median;
 
                             max_tv[wr] = res.tv.best;
                             min_tv[wr] = res.tv.worst;

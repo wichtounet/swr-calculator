@@ -448,18 +448,18 @@ void server_simple_api(const httplib::Request& req, httplib::Response& res) {
     ss << "  \"real_best_tv_month\": " << results.tv_real.best_month << ",\n";
     ss << "  \"real_best_tv_year\": " << results.tv_real.best_year << ",\n";
     ss << "  \"withdrawn_per_year\": " << (results.successes ? results.withdrawn_per_year : 0) << ",\n";
-    ss << "  \"spending_average\": " << results.spending_average << ",\n";
-    ss << "  \"spending_minimum\": " << results.spending_minimum << ",\n";
-    ss << "  \"spending_maximum\": " << results.spending_maximum << ",\n";
-    ss << "  \"spending_median\": " << results.spending_median << ",\n";
-    ss << "  \"years_large_spending\": " << results.years_large_spending << ",\n";
-    ss << "  \"years_small_spending\": " << results.years_small_spending << ",\n";
-    ss << "  \"years_volatile_up_spending\": " << results.years_volatile_up_spending << ",\n";
-    ss << "  \"years_volatile_down_spending\": " << results.years_volatile_down_spending << ",\n";
-    ss << "  \"years_large_spending_percentage\": " << results.spending_percentage(results.years_large_spending) << ",\n";
-    ss << "  \"years_small_spending_percentage\": " << results.spending_percentage(results.years_small_spending) << ",\n";
-    ss << "  \"years_volatile_up_spending_percentage\": " << results.spending_percentage(results.years_volatile_up_spending) << ",\n";
-    ss << "  \"years_volatile_down_spending_percentage\": " << results.spending_percentage(results.years_volatile_down_spending) << ",\n";
+    ss << "  \"spending_average\": " << results.spending_nominal.average << ",\n";
+    ss << "  \"spending_minimum\": " << results.spending_nominal.minimum << ",\n";
+    ss << "  \"spending_maximum\": " << results.spending_nominal.maximum << ",\n";
+    ss << "  \"spending_median\": " << results.spending_nominal.median << ",\n";
+    ss << "  \"years_large_spending\": " << results.spending_nominal.years_large << ",\n";
+    ss << "  \"years_small_spending\": " << results.spending_nominal.years_small << ",\n";
+    ss << "  \"years_volatile_up_spending\": " << results.spending_nominal.years_volatile_up<< ",\n";
+    ss << "  \"years_volatile_down_spending\": " << results.spending_nominal.years_volatile_down<< ",\n";
+    ss << "  \"years_large_spending_percentage\": " << results.spending_nominal.percentage(results.spending_nominal.years_large) << ",\n";
+    ss << "  \"years_small_spending_percentage\": " << results.spending_nominal.percentage(results.spending_nominal.years_small) << ",\n";
+    ss << "  \"years_volatile_up_spending_percentage\": " << results.spending_nominal.percentage(results.spending_nominal.years_volatile_up) << ",\n";
+    ss << "  \"years_volatile_down_spending_percentage\": " << results.spending_nominal.percentage(results.spending_nominal.years_volatile_down) << ",\n";
     ss << "  \"wr_results\": {\n";
 
     if (!results.error) {
