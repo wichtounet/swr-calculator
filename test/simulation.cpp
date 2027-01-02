@@ -563,6 +563,57 @@ TEST_CASE("simulation/pensions/inflation") {
     CHECK(first_terminal_value(scenario) == approx(1000.0f));
 }
 
+TEST_CASE("simulation/locked") {
+    // 40 of withdrawals per year for five years, 99 is only enough for 29 months
+    auto scenario          = single();
+    scenario.initial_value = 99.0f;
+    scenario.wr            = 100.0f * 40.0f / 99.0f;
+    CHECK(swr::simulation(scenario).success_rate == 0.0f);
+
+    // The money must be accessible before the portfolio is empty
+    scenario.locked = {{29, 121.0f}};
+    CHECK(swr::simulation(scenario).success_rate == 100.0f);
+    CHECK(first_terminal_value(scenario) == approx(20.0f));
+
+    scenario.locked = {{30, 121.0f}};
+    CHECK(swr::simulation(scenario).success_rate == 0.0f);
+
+    // There can be several of them
+    scenario.locked = {{12, 21.0f}, {34, 100.0f}};
+    CHECK(first_terminal_value(scenario) == approx(20.0f));
+
+    // It is not needed, and still locked at the end
+    scenario        = single();
+    scenario.locked = {{60, 500.0f}};
+    CHECK(first_terminal_value(scenario) == approx(800.0f));
+}
+
+TEST_CASE("simulation/locked/returns") {
+    // Same returns, fees and inflation as the portfolio, so the total must be the same
+    for (const size_t months : {0, 1, 24, 59}) {
+        CAPTURE(months);
+
+        auto scenario           = single(1.01f);
+        scenario.inflation_data = constant(1.002f);
+        scenario.fees           = 0.01f;
+        const auto expected     = first_terminal_value(scenario);
+
+        scenario.initial_value = 600.0f;
+        scenario.wr            = 100.0f * 40.0f / 600.0f;
+        scenario.locked        = {{months, 400.0f}};
+        CHECK(first_terminal_value(scenario) == approx(expected));
+    }
+
+    // It is invested with the same allocation
+    auto scenario          = stocks_bonds(1.01f, 1.0f);
+    scenario.rebalance     = swr::Rebalancing::MONTHLY;
+    const auto expected    = first_terminal_value(scenario);
+    scenario.initial_value = 600.0f;
+    scenario.wr            = 100.0f * 40.0f / 600.0f;
+    scenario.locked        = {{24, 400.0f}};
+    CHECK(first_terminal_value(scenario) == approx(expected));
+}
+
 TEST_CASE("simulation/extra_income") {
     for (const size_t frequency : {1, 12}) {
         CAPTURE(frequency);

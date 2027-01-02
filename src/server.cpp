@@ -15,6 +15,7 @@
 #include <chrono>
 #include <sstream>
 #include <iomanip>
+#include <optional>
 
 #include "data.hpp"
 #include "portfolio.hpp"
@@ -764,6 +765,9 @@ struct planner_inputs {
     float    third_pillar_2_1_amount;
     unsigned third_pillar_1_1_year;
     unsigned third_pillar_2_1_year;
+
+    // Retire after this number of months, regardless of the net worth
+    std::optional<size_t> retirement_months = std::nullopt;
 };
 
 struct planner_projection {
@@ -778,6 +782,10 @@ struct planner_projection {
     unsigned retirement_age_2 = 0;
     unsigned retirement_years = 0;
     unsigned shortfall_year   = 0;
+
+    // The parts of the net worth at the time of retirement, in today's money
+    float                          retirement_liquid = 0.0f;
+    std::vector<swr::locked_money> retirement_locked;
 
     std::vector<float> liquidity;
     std::vector<float> net_worth;
@@ -799,11 +807,31 @@ planner_projection project_fi(planner_inputs in) {
     float current_nw                = illiquid + liquid;
     float current_withdrawal_amount = in.expenses;
 
-    out.fi_already = current_nw >= out.fi_number;
+    out.fi_already = !in.retirement_months && current_nw >= out.fi_number;
     bool fi        = out.fi_already;
 
-    // Net worth at the time of retirement, in today's money
-    out.retirement_nw = current_nw;
+    // Save the net worth at the time of retirement, in today's money
+    auto retire = [&](size_t year, size_t month, float inflation) {
+        out.retirement_nw     = current_nw / inflation;
+        out.retirement_liquid = liquid / inflation;
+        out.retirement_locked.clear();
+
+        auto add_locked = [&](float amount, unsigned withdraw_year) {
+            if (withdraw_year <= year) {
+                out.retirement_liquid += amount / inflation;
+            } else if (amount > 0.0f) {
+                // It is accessible after the first month of its year
+                out.retirement_locked.push_back({(withdraw_year - year) * 12 - month + 1, amount / inflation});
+            }
+        };
+
+        add_locked(in.second_pillar_1_amount, in.second_pillar_1_year);
+        add_locked(in.second_pillar_2_amount, in.second_pillar_2_year);
+        add_locked(in.third_pillar_1_1_amount, in.third_pillar_1_1_year);
+        add_locked(in.third_pillar_2_1_amount, in.third_pillar_2_1_year);
+    };
+
+    retire(in.start_year, in.start_month, 1.0f);
 
     // First year during which the liquid net worth is empty while the pillars are still blocked
     out.shortfall_year = 0;
@@ -897,7 +925,9 @@ planner_projection project_fi(planner_inputs in) {
         for (size_t month = year == in.start_year ? in.start_month : 0; month < 12; ++month) {
             const float inflation = current_withdrawal_amount / in.expenses;
 
-            if (!fi && current_nw < out.fi_number * inflation) {
+            const bool keep_working = in.retirement_months ? out.months < *in.retirement_months : current_nw < out.fi_number * inflation;
+
+            if (!fi && keep_working) {
                 // The savings that do not go to the 3a are invested in the portfolio
                 liquid += (in.income_1 * (in.sr / 100.0f) - third_contribution(year, in.third_pillar_1_1_amount, in.third_pillar_1_1_year, in.income_1)) / 12.0f;
                 liquid += (in.income_2 * (in.sr / 100.0f) - third_contribution(year, in.third_pillar_2_1_amount, in.third_pillar_2_1_year, in.income_2)) / 12.0f;
@@ -905,7 +935,7 @@ planner_projection project_fi(planner_inputs in) {
                 ++out.months; // One more month to reach FI
             } else {
                 if (!fi) {
-                    out.retirement_nw = current_nw / inflation;
+                    retire(year, month, inflation);
                 }
 
                 fi = true;
@@ -974,6 +1004,158 @@ std::string alternative_to_json(const planner_projection& projection) {
                        projection.months,
                        projection.retirement_year,
                        projection.shortfall_year);
+}
+
+// Everything that does not depend on the retirement date
+swr::scenario planner_scenario(const std::vector<swr::allocation>& portfolio) {
+    swr::scenario scenario;
+
+    // Don't run for too long
+    scenario.timeout_msecs = 200;
+
+    // Only the success rate is used
+    scenario.light_mode = true;
+
+    // For now cannot be configured
+    scenario.rebalance          = swr::Rebalancing::YEARLY;
+    scenario.withdraw_frequency = 12;
+    scenario.threshold          = 0.0f;
+    scenario.start_year         = 1871;
+    scenario.end_year           = 2025;
+
+    // Some assets do not have data for the entire period
+    scenario.strict_validation = false;
+
+    scenario.portfolio      = portfolio;
+    scenario.values         = swr::load_values(portfolio);
+    scenario.inflation_data = swr::load_inflation(scenario.values, "us_inflation");
+    prepare_exchange_rates(scenario, "usd");
+
+    return scenario;
+}
+
+// Simulate the retirement of the projection with historical data
+swr::results planner_simulation(swr::scenario scenario, const planner_inputs& inputs, const planner_projection& projection) {
+    // Nothing can be withdrawn
+    if (projection.retirement_liquid <= 0.0f) {
+        return {};
+    }
+
+    // Everything is in today's money. What is withdrawn is the expenses, regardless of the net worth.
+    scenario.initial_value = projection.retirement_liquid;
+    scenario.wr            = 100.0f * inputs.expenses / projection.retirement_liquid;
+    scenario.locked        = projection.retirement_locked;
+    scenario.years         = projection.retirement_years;
+
+    // Enable social security for each person, if configured
+    auto add_pension = [&](float amount, unsigned social_year, unsigned death_year) {
+        if (amount > 0.0f && death_year >= projection.retirement_year) {
+            const size_t delay = social_year > projection.retirement_year ? social_year - projection.retirement_year : 0;
+            scenario.pensions.push_back({delay, death_year - projection.retirement_year + 1, amount});
+        }
+    };
+
+    add_pension(inputs.social_yearly_1, inputs.social_year_1, inputs.death_year_1);
+    add_pension(inputs.social_yearly_2, inputs.social_year_2, inputs.death_year_2);
+
+    // The extra income is also indexed, for the entire retirement (simulation expects yearly, API expects monthly)
+    if (inputs.extra_amount > 0.0f) {
+        scenario.pensions.push_back({0, projection.retirement_years, 12.0f * inputs.extra_amount});
+    }
+
+    return simulation(scenario);
+}
+
+struct planner_target {
+    bool               error        = false;
+    bool               reached      = false;
+    float              success_rate = 0.0f; // The best one if the target is not reached
+    planner_projection projection;
+};
+
+// Find the earliest month of retirement with at least the given chance of success
+planner_target find_target_success(const swr::scenario& scenario, const planner_inputs& inputs, float target_success) {
+    planner_target target;
+
+    // Return true if the target is reached
+    auto test = [&](size_t months) {
+        auto in              = inputs;
+        in.retirement_months = months;
+
+        auto projection = project_fi(in);
+
+        if (!projection.fi_reached) {
+            return false;
+        }
+
+        const auto results = planner_simulation(scenario, in, projection);
+
+        if (results.error) {
+            target.error = true;
+            return false;
+        }
+
+        const bool reached = results.success_rate >= target_success;
+
+        if (reached || (!target.reached && results.success_rate > target.success_rate)) {
+            target.reached      = reached;
+            target.success_rate = results.success_rate;
+            target.projection   = std::move(projection);
+        }
+
+        return reached;
+    };
+
+    const unsigned youngest = inputs.couple ? std::min(inputs.age_1, inputs.age_2) : inputs.age_1;
+    const size_t   years    = inputs.life_expectancy - youngest;
+
+    // Working for longer is not always better, for instance with debts, so each year must be tested.
+    // Inside a year, the duration of the retirement is the same, so the last month is normally the best one.
+    // With very low returns, this can miss a slightly earlier month, but testing each month would be much slower.
+
+    for (size_t year = 0; year < years && !target.error; ++year) {
+        size_t first = year ? year * 12 - inputs.start_month : 0;
+        size_t last  = (year + 1) * 12 - inputs.start_month - 1;
+
+        if (!test(last)) {
+            continue;
+        }
+
+        while (first < last && !target.error) {
+            const size_t middle = (first + last) / 2;
+
+            if (test(middle)) {
+                last = middle;
+            } else {
+                first = middle + 1;
+            }
+        }
+
+        break;
+    }
+
+    return target;
+}
+
+// Without the result if it cannot be computed, since the rest of the response is still valid
+std::string target_success_to_json(const planner_target& target, const planner_inputs& inputs, float target_success) {
+    if (target.error) {
+        return "";
+    }
+
+    const auto& projection = target.projection;
+
+    return std::format(
+            ",\n  \"target_success\": {{ \"target\": {:.2f}, \"reached\": {}, \"success_rate\": {:.2f}, \"wr\": {:.2f}, \"total_months\": {}, "
+            "\"retirement_year\": {}, \"retirement_age_1\": {}, \"retirement_age_2\": {} }}",
+            target_success,
+            target.reached,
+            target.success_rate,
+            projection.retirement_nw > 0.0f ? 100.0f * inputs.expenses / projection.retirement_nw : 0.0f,
+            projection.months,
+            projection.retirement_year,
+            projection.retirement_age_1,
+            projection.retirement_age_2);
 }
 
 void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) {
@@ -1045,6 +1227,7 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
     const float    returns_percentile = params.number("returns", 0, 100);
     const unsigned social_age         = params.integer("social_age", 0, 150);
     const float    extra_amount       = params.number("extra_amount", -max_amount, max_amount);
+    const float    target_success     = req.has_param("target_success") ? params.number("target_success", 1, 100) : 95.0f;
 
     // Parse the parameters per person
     float          income_1      = params.number("income_1", 0, max_amount);
@@ -1220,70 +1403,30 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
     if (!projection.fi_reached) {
         message = "You will not reach Financial Independence within your life expectancy.";
     } else if (projection.shortfall_year) {
-        message = std::format(
-                "Your liquid net worth would be empty in {}, before you can withdraw all your pillars. "
-                "The chance of success does not take this into account.",
-                projection.shortfall_year);
+        message = std::format("Your liquid net worth would be empty in {}, before you can withdraw all your pillars.", projection.shortfall_year);
     }
 
     // Run the scenario through historical data to assess success rate
 
+    const auto base_scenario = planner_scenario(portfolio);
+
     float success_rate = 0.0f;
 
     if (projection.fi_reached) {
-        swr::scenario scenario;
-
-        // Don't run for too long
-        scenario.timeout_msecs = 200;
-
-        // Everything is in today's money. What is withdrawn is the expenses, regardless of the net worth.
-        scenario.initial_value = projection.retirement_nw;
-        scenario.wr            = 100.0f * expenses / projection.retirement_nw;
-
-        // Enable social security for each person, if configured
-        auto add_pension = [&](float amount, unsigned social_year, unsigned death_year) {
-            if (amount > 0.0f && death_year >= projection.retirement_year) {
-                const size_t delay = social_year > projection.retirement_year ? social_year - projection.retirement_year : 0;
-                scenario.pensions.push_back({delay, death_year - projection.retirement_year + 1, amount});
-            }
-        };
-
-        add_pension(inputs.social_yearly_1, social_year_1, death_year_1);
-        add_pension(inputs.social_yearly_2, social_year_2, death_year_2);
-
-        // The extra income is also indexed, for the entire retirement (simulation expects yearly, API expects monthly)
-        if (extra_amount > 0.0f) {
-            scenario.pensions.push_back({0, projection.retirement_years, 12.0f * extra_amount});
-        }
-
-        // For now cannot be configured
-        scenario.rebalance          = swr::Rebalancing::YEARLY;
-        scenario.withdraw_frequency = 12;
-        scenario.threshold          = 0.0f;
-        scenario.start_year         = 1871;
-        scenario.end_year           = 2025;
-
-        auto values             = swr::load_values(portfolio);
-        scenario.inflation_data = swr::load_inflation(values, "us_inflation");
-
-        scenario.portfolio = portfolio;
-        scenario.values    = values;
-        prepare_exchange_rates(scenario, "usd");
-
-        scenario.years = projection.retirement_years;
-        auto results   = simulation(scenario);
+        const auto results = planner_simulation(base_scenario, inputs, projection);
 
         if (results.error) {
             error   = true;
             message = results.message;
-        }
-
-        if (error) {
             std::cout << "ERROR: Simulation error: " << message << "\n";
         }
 
         success_rate = results.success_rate;
     }
+
+    // Find the earliest retirement with the chosen chance of success, regardless of the withdrawal rate
+
+    const auto target = find_target_success(base_scenario, inputs, target_success);
 
     std::stringstream ss;
 
@@ -1312,7 +1455,8 @@ void server_fi_planner_api(const httplib::Request& req, httplib::Response& res) 
        << "  \"more_savings\": { \"sr\": " << more_savings.sr << ", " << alternative_to_json(more_savings_projection) << " },\n"
        << "  \"less_expenses\": { \"expenses\": " << less_expenses.expenses << ", " << alternative_to_json(less_expenses_projection) << " },\n"
        << "  \"pessimistic\": { \"returns\": " << pessimistic_returns << ", " << alternative_to_json(pessimistic_projection) << " },\n"
-       << "  \"optimistic\": { \"returns\": " << optimistic_returns << ", " << alternative_to_json(optimistic_projection) << " }\n"
+       << "  \"optimistic\": { \"returns\": " << optimistic_returns << ", " << alternative_to_json(optimistic_projection) << " }"
+       << target_success_to_json(target, inputs, target_success) << "\n"
        << "}}";
 
     res.set_content(ss.str(), "text/json");

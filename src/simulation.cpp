@@ -479,6 +479,9 @@ void swr_simulation_period(swr::results&              res,
         cape = start_cape++;
     }
 
+    // The money that is still locked, it has the same returns and the same fees as the portfolio
+    auto locked = scenario.locked;
+
     float total_withdrawn = 0.0f;
     bool  failure         = false;
 
@@ -495,6 +498,21 @@ void swr_simulation_period(swr::results&              res,
 
         size_t m = 0;
         for (m = (y == current_year ? current_month : 1); !failure && m <= (y == end_year ? end_month : 12); ++m, ++context.months) {
+            // Invest the money that is now accessible
+            std::erase_if(locked, [&](const auto& money) {
+                if (context.months <= money.months) {
+                    return false;
+                }
+
+                for (size_t i = 0; i < N; ++i) {
+                    current_values[i] += money.amount * (scenario.portfolio[i].allocation_ / 100.0f);
+                }
+
+                return true;
+            });
+
+            const auto value_before_returns = current_value(current_values);
+
             // Adjust the portfolio with the returns and exchanges
             for (size_t i = 0; i < N; ++i) {
                 current_values[i] *= returns[i]->value;
@@ -518,6 +536,13 @@ void swr_simulation_period(swr::results&              res,
 
             // Simulate TER
             step([&]() { return pay_fees(scenario, context, current_values); });
+
+            // The portfolio is not empty here, unless this is already a failure
+            if (!failure) {
+                for (auto& money : locked) {
+                    money.amount *= current_value(current_values) / value_before_returns;
+                }
+            }
 
             // Adjust everything for inflation
             context.withdrawal *= inflation->value;
@@ -1329,7 +1354,8 @@ std::ostream& swr::operator<<(std::ostream& out, const scenario& scenario) {
         << " withdraw={" << scenario.withdraw_frequency << "," << scenario.wmethod << "," << scenario.wselection << "," << scenario.minimum << "}"
         << " fees=" << scenario.fees << " soc_sec={" << scenario.social_security << "," << scenario.social_delay << "," << scenario.social_coverage << ','
         << scenario.social_amount << "}"
-        << " pensions=" << scenario.pensions.size() << " extra_income={" << scenario.extra_income << "," << scenario.extra_income_amount << "}"
+        << " pensions=" << scenario.pensions.size() << " locked=" << scenario.locked.size() << " extra_income={" << scenario.extra_income << ","
+        << scenario.extra_income_amount << "}"
         << " gp={" << scenario.glidepath << "," << scenario.gp_pass << " " << scenario.gp_goal << "}"
         << " fin={" << scenario.final_inflation << "," << scenario.final_threshold << "}"
         << " cash={" << scenario.cash_simple << "," << scenario.initial_cash << "}"

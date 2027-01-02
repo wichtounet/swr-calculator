@@ -87,6 +87,13 @@ struct pension {
     float  amount = 0.0f; // Yearly amount
 };
 
+// Money that is invested like the portfolio, but that is only accessible after some time.
+// The amount is in the money of the start of the simulation.
+struct locked_money {
+    size_t months = 0; // The number of months before it is accessible
+    float  amount = 0.0f;
+};
+
 struct scenario {
     std::vector<swr::allocation> portfolio;
     data_vector                  inflation_data;
@@ -141,6 +148,10 @@ struct scenario {
 
     // Pensions indexed to inflation, there can be several of them
     std::vector<pension> pensions;
+
+    // Money that is not accessible yet, in addition to the initial value.
+    // The simulation fails if the portfolio is empty before it is accessible.
+    std::vector<locked_money> locked;
 
     // Configuration for extra income
     bool  extra_income          = false;
